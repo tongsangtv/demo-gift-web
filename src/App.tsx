@@ -28,6 +28,7 @@ import { AnniversaryTrackerModal } from './components/AnniversaryTrackerModal';
 import { Footer } from './components/Footer';
 import { RotateCcw, Sparkles, Filter, Bookmark, Heart } from 'lucide-react';
 import { rankGiftRecommendations } from './utils/giftRecommendation';
+import { ShopeeCsvImporter } from './components/ShopeeCsvImporter';
 
 const INITIAL_FILTER: FilterState = {
   relationship: 'all',
@@ -93,6 +94,44 @@ export default function App() {
       return DEFAULT_ANNIVERSARY_EVENTS;
     }
   });
+
+  // Shopee CSV products are persisted by the server and loaded on page start.
+  const [shopeeGifts, setShopeeGifts] = useState<GiftItem[]>([]);
+  const [shopeeCount, setShopeeCount] = useState(0);
+
+  const loadShopeeProducts = async () => {
+    try {
+      const response = await fetch('/api/imported-products');
+      if (!response.ok) throw new Error('Không thể tải sản phẩm đã nhập');
+      const data = await response.json();
+      const mapped: GiftItem[] = (Array.isArray(data.products) ? data.products : []).map((item: any) => {
+        const categoryText = String(item.categoryName || '');
+        const categoryMap: Record<string, any> = {
+          'Thời trang & Trang sức': 'fashion', 'Nghệ thuật & Handmade': 'art_diy',
+          'Trải nghiệm & Hẹn hò': 'experience', 'Chăm sóc bản thân & Thư giãn': 'wellness',
+          'Công nghệ & Tiện ích': 'tech', 'Ẩm thực & Cà phê': 'gourmet',
+          'Sách & Boardgame': 'books_chill', 'Thể thao & Hoạt động': 'sports',
+        };
+        return {
+          id: String(item.id), title: String(item.title), relationships: ['all', 'lover', 'bestfriend', 'family', 'coworker'],
+          relationshipFit: {}, personalities: ['practical'], subRecipients: [],
+          category: categoryMap[categoryText] || 'art_diy', categoryName: categoryText || 'Quà tặng khác',
+          occasions: ['birthday', 'just_because'], price: Number(item.price) || 0, originalPrice: item.originalPrice ? Number(item.originalPrice) : undefined,
+          image: String(item.image || ''), badge: 'Shopee', rating: 0, reviewsCount: 0,
+          shortDesc: String(item.shortDesc || 'Sản phẩm được nhập từ danh sách Shopee Affiliate.'),
+          whyItFits: 'Một lựa chọn quà tặng được nhập từ danh sách sản phẩm Shopee Affiliate.',
+          presentationTip: 'Kiểm tra thông tin sản phẩm và đóng gói trước khi tặng.',
+          shoppingAdvice: 'Kiểm tra giá, phí vận chuyển, đánh giá và chính sách của người bán trên Shopee trước khi đặt hàng.',
+          tags: ['shopee', 'quà tặng'], productUrl: String(item.productUrl || ''), source: 'shopee' as const,
+        } as GiftItem;
+      });
+      setShopeeGifts(mapped); setShopeeCount(mapped.length);
+    } catch (error) { console.error(error); }
+  };
+
+  useEffect(() => { loadShopeeProducts(); }, []);
+
+  const allGifts = useMemo(() => [...GIFTS_DATABASE, ...shopeeGifts], [shopeeGifts]);
 
   // Filters state
   const [filter, setFilter] = useState<FilterState>(INITIAL_FILTER);
@@ -238,23 +277,23 @@ export default function App() {
   // Calculate gift counts per relationship category for the navigation badges
   const countByRelationship = useMemo(() => {
     const counts: Record<string, number> = {
-      all: GIFTS_DATABASE.length,
+      all: allGifts.length,
       lover: 0,
       bestfriend: 0,
       family: 0,
       coworker: 0,
     };
-    GIFTS_DATABASE.forEach((gift) => {
+    allGifts.forEach((gift) => {
       gift.relationships.forEach((rel) => {
         if (counts[rel] !== undefined) counts[rel]++;
       });
     });
     return counts;
-  }, []);
+  }, [allGifts]);
 
   // Filtered and Sorted Gifts
   const filteredGifts = useMemo(() => {
-    const matchingGifts = GIFTS_DATABASE.filter((gift) => {
+    const matchingGifts = allGifts.filter((gift) => {
       // Relationship filter
       if (
         filter.relationship !== 'all' &&
@@ -314,7 +353,7 @@ export default function App() {
       if (filter.sortBy === 'price_asc') return a.price - b.price;
       return b.price - a.price;
     });
-  }, [filter]);
+  }, [filter, allGifts]);
 
   useEffect(() => {
     setGiftPage(0);
@@ -378,6 +417,12 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        <ShopeeCsvImporter onImported={loadShopeeProducts} />
+
+        {shopeeCount > 0 && (
+          <p className="text-xs text-emerald-700">Đang hiển thị {shopeeCount} sản phẩm đã nhập từ Shopee trong danh mục.</p>
+        )}
 
         {/* 1. Relationship Classification Selector */}
         <RelationshipSelector
@@ -523,7 +568,7 @@ export default function App() {
         isOpen={isCollectionsOpen}
         onClose={() => setIsCollectionsOpen(false)}
         collections={collections}
-        allGifts={GIFTS_DATABASE}
+        allGifts={allGifts}
         onCreateCollection={handleCreateCollection}
         onDeleteCollection={handleDeleteCollection}
         onUpdateCollection={handleUpdateCollection}
@@ -542,13 +587,13 @@ export default function App() {
         }}
         defaultRelationship={filter.relationship !== 'all' ? filter.relationship : 'lover'}
         initialGift={aiCardGift}
-        allGifts={GIFTS_DATABASE}
+        allGifts={allGifts}
       />
 
       <GiftQuizModal
         isOpen={isQuizOpen}
         onClose={() => setIsQuizOpen(false)}
-        allGifts={GIFTS_DATABASE}
+        allGifts={allGifts}
         onOpenGiftDetail={(g) => setDetailGift(g)}
         onOpenAddToCollection={(g) => setAddToColGift(g)}
       />

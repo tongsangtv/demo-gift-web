@@ -20,3 +20,26 @@ the catalog also does not claim that a shop is verified or provide purchase link
 The supplied discovery documents recommend waiting for real click and relevance
 feedback before training an ML recommender, so the current implementation uses
 content-based weighted rules instead.
+
+
+## Shopee Affiliate CSV import
+
+This project supports importing product data from a CSV file that you are authorized to download/export from Shopee Affiliate or another permitted source. It does **not** scrape Shopee pages or bypass anti-bot controls.
+
+### CSV columns
+
+Required columns (English or Vietnamese aliases are accepted by the importer):
+
+- `product_name` — product title
+- `price` — current price in VND (digits only recommended)
+- `affiliate_link` — Shopee Affiliate URL (must be an `http://` or `https://` URL)
+
+Optional: `original_price`, `image_url`, `category`. Use the **Tải CSV mẫu** button in the catalog to download a template.
+
+### Server configuration
+
+Set `PRODUCT_IMPORT_TOKEN` to a long random secret in the hosting environment. The import panel asks for this token; it is sent only to the site's own backend in the `x-import-token` header.
+
+For Render, attach a Persistent Disk (for example mounted at `/var/data`) and set `DATA_DIR=/var/data`. Without persistent storage, imported products may be lost when the service is redeployed or its instance is replaced.
+
+Imported products are merged by Affiliate product URL. Re-importing a product updates its existing record. `GET /api/imported-products` returns the current imported catalog; `POST /api/imported-products` is protected by `PRODUCT_IMPORT_TOKEN`.

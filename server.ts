@@ -1,6 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
+import fs from 'fs/promises';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { GIFTS_DATABASE } from './src/data/gifts';
@@ -14,7 +15,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const port = process.env.PORT || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 const ai = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({
@@ -441,6 +442,76 @@ YÊU CẦU BẮT BUỘC:
 
   const fallbackCards = generateFallbackCards(recipientName, recipientType, occasion, memories, giftDetails);
   return res.json({ cards: fallbackCards, source: 'fallback' });
+});
+
+
+// Shopee Affiliate CSV imports. The CSV is uploaded by the site owner after
+// exporting/downloading product data from an authorized Shopee Affiliate source.
+const importedProductsDir = process.env.DATA_DIR || path.join(__dirname, 'data');
+const importedProductsFile = path.join(importedProductsDir, 'shopee-products.json');
+
+app.get('/api/imported-products', async (_req, res) => {
+  try {
+    const raw = await fs.readFile(importedProductsFile, 'utf8');
+    const products = JSON.parse(raw);
+    return res.json({ products: Array.isArray(products) ? products : [] });
+  } catch (error: any) {
+    if (error?.code === 'ENOENT') return res.json({ products: [] });
+    console.error('Could not read imported products:', error);
+    return res.status(500).json({ error: 'Không thể đọc kho sản phẩm đã nhập.' });
+  }
+});
+
+app.post('/api/imported-products', async (req, res) => {
+  const importToken = process.env.PRODUCT_IMPORT_TOKEN;
+  if (!importToken) return res.status(503).json({ error: 'Chưa cấu hình PRODUCT_IMPORT_TOKEN trên máy chủ.' });
+  if (req.header('x-import-token') !== importToken) return res.status(401).json({ error: 'Mã quản trị không đúng.' });
+  const products = req.body?.products;
+  if (!Array.isArray(products)) {
+    return res.status(400).json({ error: 'Dữ liệu gửi lên phải có dạng { products: [] }.' });
+  }
+  if (products.length > 2000) {
+    return res.status(400).json({ error: 'Mỗi lần chỉ được nhập tối đa 2.000 sản phẩm.' });
+  }
+
+  const cleaned = products.map((item: any, index: number) => {
+    const title = String(item?.title || '').trim().slice(0, 300);
+    const productUrl = String(item?.productUrl || '').trim();
+    const image = String(item?.image || '').trim();
+    const price = Number(item?.price);
+    if (!title || !Number.isFinite(price) || price < 0 || !/^https?:\/\//i.test(productUrl)) return null;
+    return {
+      ...item,
+      id: String(item?.id || `shopee-${Buffer.from(productUrl).toString('hex').slice(0, 24)}-${index}`),
+      title,
+      price: Math.round(price),
+      productUrl,
+      image: /^https?:\/\//i.test(image) ? image : '/images/gift_greeting_card.jpg',
+      source: 'shopee',
+    };
+  }).filter(Boolean);
+
+  try {
+    await fs.mkdir(path.dirname(importedProductsFile), { recursive: true });
+    // Merge by product URL so importing a newer CSV updates existing products.
+    let previous: any[] = [];
+    try {
+      const raw = await fs.readFile(importedProductsFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) previous = parsed;
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    const byUrl = new Map<string, any>();
+    previous.forEach((item) => byUrl.set(String(item.productUrl), item));
+    cleaned.forEach((item: any) => byUrl.set(item.productUrl, item));
+    const merged = Array.from(byUrl.values());
+    await fs.writeFile(importedProductsFile, JSON.stringify(merged, null, 2), 'utf8');
+    return res.json({ imported: cleaned.length, total: merged.length, skipped: products.length - cleaned.length });
+  } catch (error) {
+    console.error('Could not save imported products:', error);
+    return res.status(500).json({ error: 'Không thể lưu sản phẩm. Hãy kiểm tra quyền ghi dữ liệu trên máy chủ.' });
+  }
 });
 
 async function startServer() {

@@ -183,14 +183,27 @@ export const GiftCard: React.FC<GiftCardProps> = ({
             )}
           </button>
 
-          {/* View detail trigger */}
-          <button
-            onClick={onOpenDetail}
-            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-stone-900 hover:text-stone-700 transition-colors cursor-pointer"
-          >
-            <span>Chi tiết & Mẹo tặng</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
+          {/* Shopee affiliate purchase link, when present */}
+          {gift.productUrl ? (
+            <a
+              href={gift.productUrl}
+              target="_blank"
+              rel="noopener noreferrer sponsored"
+              onClick={(event) => event.stopPropagation()}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-orange-600 hover:bg-orange-700 rounded-lg transition-colors"
+            >
+              <span>Mua trên Shopee</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </a>
+          ) : (
+            <button
+              onClick={onOpenDetail}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-stone-900 hover:text-stone-700 transition-colors cursor-pointer"
+            >
+              <span>Chi tiết & Mẹo tặng</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </article>

@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Imported affiliate product data (may contain merchant/product URLs)
+data/shopee-products.json
