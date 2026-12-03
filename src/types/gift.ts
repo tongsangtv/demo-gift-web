@@ -63,8 +63,10 @@ export interface GiftItem {
   presentationTip: string;
   shoppingAdvice: string;
   tags: string[];
-  /** Shopee Affiliate/product URL for imported catalog items. */
+  /** Canonical Shopee product page, used for product details. */
   productUrl?: string;
+  /** Affiliate tracking URL used by the purchase button. */
+  affiliateUrl?: string;
   originalPrice?: number;
   source?: 'shopee' | 'catalog';
 }

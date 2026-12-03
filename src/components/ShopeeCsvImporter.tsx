@@ -8,6 +8,7 @@ type ImportedProduct = {
   originalPrice?: number;
   image: string;
   productUrl: string;
+  affiliateUrl: string;
   categoryName: string;
   shortDesc: string;
 };
@@ -17,7 +18,8 @@ const HEADER_ALIASES: Record<string, string[]> = {
   price: ['price', 'product_price', 'sale_price', 'price_vnd', 'giá', 'gia', 'giá bán', 'gia ban'],
   originalPrice: ['original_price', 'original price', 'list_price', 'giá gốc', 'gia goc'],
   image: ['image', 'image_url', 'image url', 'product_image', 'ảnh', 'hình ảnh', 'link ảnh', 'link anh'],
-  productUrl: ['product_url', 'product link', 'product_link', 'affiliate_link', 'promotion_link', 'link', 'url', 'đường dẫn', 'link sản phẩm', 'link san pham'],
+  productUrl: ['product_url', 'product link', 'product_link', 'link sản phẩm', 'link san pham', 'đường dẫn sản phẩm', 'product url'],
+  affiliateUrl: ['affiliate_url', 'affiliate_link', 'promotion_link', 'link ưu đãi', 'link uu dai', 'link affiliate', 'affiliate link'],
   categoryName: ['category', 'category_name', 'danh mục', 'danh muc', 'ngành hàng'],
 };
 
@@ -78,8 +80,8 @@ function inferCategory(raw: string): string {
 
 function makeTemplate() {
   const csv = [
-    'product_name,price,original_price,image_url,affiliate_link,category',
-    'Gấu bông dễ thương,159000,199000,https://example.com/image.jpg,https://shopee.vn/product-link,Quà sinh nhật',
+    'product_name,price,original_price,product_url,affiliate_url,image_url,category',
+    'Gấu bông dễ thương,159000,199000,https://shopee.vn/product/123456/789012,https://s.shopee.vn/your-affiliate-link,,Quà sinh nhật',
   ].join('\n');
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -108,12 +110,13 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         if (index >= 0) indexes[key] = index;
       });
       if (indexes.title === undefined || indexes.price === undefined || indexes.productUrl === undefined) {
-        throw new Error('Thiếu cột bắt buộc: tên sản phẩm, giá và link Affiliate. Hãy tải file mẫu để xem định dạng.');
+        throw new Error('Thiếu cột bắt buộc: tên sản phẩm, giá và product_url (link sản phẩm Shopee). Hãy tải file mẫu để xem định dạng.');
       }
       const products: ImportedProduct[] = rows.slice(1).map((row, index) => {
         const title = getValue(row, indexes, 'title');
         const price = parsePrice(getValue(row, indexes, 'price'));
         const productUrl = getValue(row, indexes, 'productUrl');
+        const affiliateUrl = getValue(row, indexes, 'affiliateUrl');
         const originalRaw = getValue(row, indexes, 'originalPrice');
         const rawCategory = getValue(row, indexes, 'categoryName');
         return {
@@ -122,22 +125,39 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
           originalPrice: originalRaw ? parsePrice(originalRaw) : undefined,
           image: getValue(row, indexes, 'image'),
           productUrl,
+          affiliateUrl,
           categoryName: inferCategory(rawCategory || title),
           shortDesc: 'Sản phẩm được nhập từ danh sách Shopee Affiliate.',
         };
       }).filter((item) => item.title && Number.isFinite(item.price) && item.price >= 0 && /^https?:\/\//i.test(item.productUrl));
       if (!products.length) throw new Error('Không tìm thấy dòng hợp lệ. Kiểm tra giá và link sản phẩm trong CSV.');
       if (!adminToken.trim()) throw new Error('Nhập mã quản trị PRODUCT_IMPORT_TOKEN trước khi tải CSV.');
-      const response = await fetch('/api/imported-products', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-import-token': adminToken.trim() },
-        body: JSON.stringify({ products }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Không thể lưu dữ liệu.');
-      setMessage(`Đã nhập ${result.imported} sản phẩm mới/cập nhật. Tổng kho: ${result.total}. Bỏ qua: ${result.skipped}.`);
+      let imported = 0;
+      let skipped = 0;
+      let imageFound = 0;
+      let imageNotFound = 0;
+      let total = 0;
+      // Send small sequential chunks so a large CSV does not exceed Render's
+      // request time limit. Re-imports are safe because product_url is unique.
+      for (let offset = 0; offset < products.length; offset += 20) {
+        const chunk = products.slice(offset, offset + 20);
+        const response = await fetch('/api/imported-products', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-import-token': adminToken.trim() },
+          body: JSON.stringify({ products: chunk }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `Không thể lưu lượt ${Math.floor(offset / 20) + 1}.`);
+        imported += Number(result.imported || 0);
+        skipped += Number(result.skipped || 0);
+        imageFound += Number(result.imageFound || 0);
+        imageNotFound += Number(result.imageNotFound || 0);
+        total = Number(result.total || total);
+        setMessage(`Đang xử lý ${Math.min(offset + chunk.length, products.length)}/${products.length} sản phẩm…`);
+      }
+      setMessage(`Hoàn tất: ${imported} sản phẩm đã nhập/cập nhật. Tự lấy được ảnh: ${imageFound}; chưa lấy được ảnh: ${imageNotFound}. Tổng kho: ${total}. Bỏ qua: ${skipped}.`);
       onImported();
     } catch (err: any) {
-      setError(true); setMessage(err?.message || 'Có lỗi khi đọc CSV.');
+      setError(true); setMessage(err?.message || 'Có lỗi khi đọc CSV. Nếu đã xử lý một phần, các lượt trước vẫn được lưu; bạn có thể nhập lại toàn bộ file.');
     } finally { setBusy(false); }
   };
 
@@ -157,7 +177,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         <input type="file" accept=".csv,text/csv" className="sr-only" disabled={busy} onChange={(event) => { importFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
       </label>
       {message && <div className={`flex items-start gap-2 text-sm ${error ? 'text-rose-700' : 'text-emerald-700'}`}>{error ? <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" /> : <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />}<span>{message}</span></div>}
-      <p className="text-[11px] text-stone-400">Nhập mã quản trị trước khi tải lên. Cột bắt buộc: product_name, price, affiliate_link. Hỗ trợ thêm original_price, image_url và category. Sản phẩm trùng link sẽ được cập nhật thay vì tạo bản ghi mới.</p>
+      <p className="text-[11px] text-stone-400">Nhập mã quản trị trước khi tải lên. Cột bắt buộc: product_name, price, product_url. Cột affiliate_url dùng cho nút mua hàng; image_url có thể để trống để máy chủ thử lấy ảnh từ trang sản phẩm. Hỗ trợ thêm original_price và category.</p>
     </section>
   );
 };

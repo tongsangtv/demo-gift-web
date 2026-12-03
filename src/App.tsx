@@ -122,7 +122,7 @@ export default function App() {
           whyItFits: 'Một lựa chọn quà tặng được nhập từ danh sách sản phẩm Shopee Affiliate.',
           presentationTip: 'Kiểm tra thông tin sản phẩm và đóng gói trước khi tặng.',
           shoppingAdvice: 'Kiểm tra giá, phí vận chuyển, đánh giá và chính sách của người bán trên Shopee trước khi đặt hàng.',
-          tags: ['shopee', 'quà tặng'], productUrl: String(item.productUrl || ''), source: 'shopee' as const,
+          tags: ['shopee', 'quà tặng'], productUrl: String(item.productUrl || ''), affiliateUrl: String(item.affiliateUrl || ''), source: 'shopee' as const,
         } as GiftItem;
       });
       setShopeeGifts(mapped); setShopeeCount(mapped.length);

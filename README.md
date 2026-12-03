@@ -22,32 +22,45 @@ feedback before training an ML recommender, so the current implementation uses
 content-based weighted rules instead.
 
 
-## Shopee Affiliate CSV import
+## Shopee product CSV import
 
-This project supports importing product data from a CSV file that you are authorized to download/export from Shopee Affiliate or another permitted source. It does **not** scrape Shopee pages or bypass anti-bot controls.
+The importer stores the canonical Shopee product page separately from the
+Affiliate tracking link:
 
-### CSV columns
+- `product_url` (required) — direct product page in the form
+  `https://shopee.vn/product/SHOP_ID/ITEM_ID`. The server uses this page for a
+  best-effort lookup of its public Open Graph image metadata.
+- `affiliate_url` (recommended) — the Affiliate link created in Shopee
+  Affiliate. The “Mua trên Shopee” button uses this URL. Keep it unchanged.
+- `product_name` and `price` (required) — product title and current VND price.
+- `image_url` (optional) — if supplied, this image is used instead of attempting
+  metadata lookup. Leave it blank to let the server try.
+- `original_price` and `category` are optional.
 
-Required columns (English or Vietnamese aliases are accepted by the importer):
-
-- `product_name` — product title
-- `price` — current price in VND (digits only recommended)
-- `affiliate_link` — Shopee Affiliate URL (must be an `http://` or `https://` URL)
-
-Optional: `original_price`, `image_url`, `category`. Use the **Tải CSV mẫu** button in the catalog to download a template.
+The image lookup reads public HTML metadata only. Shopee may return a challenge,
+block a server request, or omit `og:image`; in that case the product is still
+imported but the default placeholder is shown. This project does not call an
+undocumented Shopee API, bypass anti-bot controls, or guarantee that all product
+images can be retrieved. The import response reports how many images were found.
 
 ### Server configuration
 
-Set `PRODUCT_IMPORT_TOKEN` to a long random secret in the hosting environment. The import panel asks for this token; it is sent only to the site's own backend in the `x-import-token` header.
+Set `PRODUCT_IMPORT_TOKEN` to a long random secret in the hosting environment.
+The import panel asks for this token; it is sent only to the site's own backend
+in the `x-import-token` header.
 
-### Supabase storage (recommended for Render Free)
+### Supabase storage
 
-Run [`docs/supabase-setup.sql`](docs/supabase-setup.sql) in Supabase SQL Editor. Then set these Render Environment variables:
+Run [`docs/supabase-setup.sql`](docs/supabase-setup.sql) in Supabase SQL Editor.
+For an existing `products` table, the script adds `affiliate_url` if it is not
+already present. Then set these Render Environment variables:
 
 - `SUPABASE_URL` — Project URL from Supabase.
-- `SUPABASE_SECRET_KEY` — Secret key from Supabase. Server-side only; never put it in frontend code or commit it to GitHub.
+- `SUPABASE_SECRET_KEY` — Secret key from Supabase. Server-side only; never put
+  it in frontend code or commit it to GitHub.
 - `PRODUCT_IMPORT_TOKEN` — A long random secret used by the CSV import form.
 
-The Express server reads and writes the `products` table through Supabase's REST API. Product URLs are unique, so re-importing a URL updates the existing row. A Render Persistent Disk is not required for this database-backed product catalog.
+The Express server reads and writes the `products` table through Supabase REST.
+`product_url` is unique, so re-importing the same product page updates its row.
+A Render Persistent Disk is not required for this database-backed catalog.
 
-Imported products are merged by Affiliate product URL. Re-importing a product updates its existing record. `GET /api/imported-products` returns the current imported catalog; `POST /api/imported-products` is protected by `PRODUCT_IMPORT_TOKEN`.

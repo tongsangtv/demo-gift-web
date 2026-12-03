@@ -7,13 +7,18 @@ CREATE TABLE IF NOT EXISTS public.products (
   original_price NUMERIC(12, 0),
   image_url TEXT,
   product_url TEXT NOT NULL,
+  affiliate_url TEXT,
   category TEXT,
   source TEXT DEFAULT 'shopee',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Required so re-importing the same Affiliate URL updates the existing row.
+-- Add the Affiliate destination separately from the canonical product page.
+-- Safe to run on an existing products table.
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS affiliate_url TEXT;
+
+-- Required so re-importing the same product page updates the existing row.
 CREATE UNIQUE INDEX IF NOT EXISTS products_product_url_uidx
 ON public.products (product_url);
 

@@ -184,9 +184,9 @@ export const GiftCard: React.FC<GiftCardProps> = ({
           </button>
 
           {/* Shopee affiliate purchase link, when present */}
-          {gift.productUrl ? (
+          {(gift.affiliateUrl || gift.productUrl) ? (
             <a
-              href={gift.productUrl}
+              href={gift.affiliateUrl || gift.productUrl}
               target="_blank"
               rel="noopener noreferrer sponsored"
               onClick={(event) => event.stopPropagation()}

@@ -1,2 +1,2 @@
-product_name,price,original_price,image_url,affiliate_link,category
-Gấu bông dễ thương,159000,199000,https://example.com/image.jpg,https://shopee.vn/product-link,Quà sinh nhật
+﻿product_name,price,original_price,product_url,affiliate_url,image_url,category
+Gấu bông dễ thương,159000,199000,https://shopee.vn/product/123456/789012,https://s.shopee.vn/your-affiliate-link,,Quà sinh nhật

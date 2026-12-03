@@ -566,16 +566,87 @@ function toClientProduct(row: any) {
       row.original_price == null ? undefined : Number(row.original_price),
     image: row.image_url || "/images/gift_greeting_card.jpg",
     productUrl: row.product_url,
+    affiliateUrl: row.affiliate_url || row.product_url,
     categoryName: row.category || "Quà tặng khác",
     shortDesc: "Sản phẩm được nhập từ danh sách Shopee Affiliate.",
     source: row.source || "shopee",
   };
 }
 
+// Read only the public HTML metadata of a Shopee product page. This is a
+// best-effort image lookup, not an undocumented API or an anti-bot bypass.
+function getShopeeProductUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "shopee.vn" && host !== "www.shopee.vn") return null;
+    const match = parsed.pathname.match(/^\/product\/(\d+)\/(\d+)\/?$/);
+    if (!match) return null;
+    return `https://shopee.vn/product/${match[1]}/${match[2]}`;
+  } catch {
+    return null;
+  }
+}
+
+function decodeHtmlAttribute(value: string): string {
+  return value
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+async function extractShopeeImage(productUrl: string): Promise<string | null> {
+  const canonicalUrl = getShopeeProductUrl(productUrl);
+  if (!canonicalUrl) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch(canonicalUrl, {
+      method: "GET",
+      redirect: "error",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+      },
+    });
+    if (!response.ok) return null;
+    const finalHost = new URL(response.url).hostname.toLowerCase();
+    if (finalHost !== "shopee.vn" && finalHost !== "www.shopee.vn") return null;
+    const html = (await response.text()).slice(0, 2_000_000);
+    const candidates = [
+      /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
+      /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i,
+    ];
+    for (const pattern of candidates) {
+      const match = html.match(pattern);
+      if (!match?.[1]) continue;
+      const imageUrl = decodeHtmlAttribute(match[1].trim());
+      try {
+        const image = new URL(imageUrl);
+        if (image.protocol === "https:" && (image.hostname === "susercontent.com" || image.hostname.endsWith(".susercontent.com"))) {
+          return image.toString();
+        }
+      } catch { /* Ignore malformed metadata URLs. */ }
+    }
+    return null;
+  } catch (error: any) {
+    if (error?.name !== "AbortError") console.warn("Shopee product image lookup failed:", error?.message || error);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 app.get("/api/imported-products", async (_req, res) => {
   try {
     const rows = await supabaseRequest(
-      "products?select=id,name,price,original_price,image_url,product_url,category,source&order=created_at.desc",
+      "products?select=id,name,price,original_price,image_url,product_url,affiliate_url,category,source&order=created_at.desc",
     );
     return res.json({
       products: Array.isArray(rows) ? rows.map(toClientProduct) : [],
@@ -604,10 +675,10 @@ app.post("/api/imported-products", async (req, res) => {
       .status(400)
       .json({ error: "Dữ liệu gửi lên phải có dạng { products: [] }." });
   }
-  if (products.length > 2000) {
+  if (products.length > 20) {
     return res
       .status(400)
-      .json({ error: "Mỗi lần chỉ được nhập tối đa 2.000 sản phẩm." });
+      .json({ error: "Mỗi lượt xử lý tối đa 20 sản phẩm. Trình nhập CSV sẽ tự chia file thành từng lượt." });
   }
 
   const cleaned = products
@@ -615,7 +686,9 @@ app.post("/api/imported-products", async (req, res) => {
       const title = String(item?.title || "")
         .trim()
         .slice(0, 300);
-      const productUrl = String(item?.productUrl || "").trim();
+      const productUrlInput = String(item?.productUrl || "").trim();
+      const productUrl = getShopeeProductUrl(productUrlInput);
+      const affiliateUrl = String(item?.affiliateUrl || "").trim();
       const image = String(item?.image || "").trim();
       const price = Number(item?.price);
       const originalPrice =
@@ -626,7 +699,7 @@ app.post("/api/imported-products", async (req, res) => {
         !title ||
         !Number.isFinite(price) ||
         price < 0 ||
-        !/^https?:\/\//i.test(productUrl)
+        !productUrl
       )
         return null;
       return {
@@ -638,6 +711,7 @@ app.post("/api/imported-products", async (req, res) => {
             : null,
         image_url: /^https?:\/\//i.test(image) ? image : null,
         product_url: productUrl,
+        affiliate_url: /^https?:\/\//i.test(affiliateUrl) ? affiliateUrl : null,
         category: String(item?.categoryName || "Quà tặng khác").slice(0, 120),
         source: "shopee",
         updated_at: new Date().toISOString(),
@@ -652,6 +726,23 @@ app.post("/api/imported-products", async (req, res) => {
   }
 
   try {
+    let imageFound = 0;
+    let imageNotFound = 0;
+    // Keep network usage modest on Render Free. Imports are still saved when
+    // Shopee does not expose public Open Graph image metadata.
+    for (let index = 0; index < cleaned.length; index += 4) {
+      const batch = cleaned.slice(index, index + 4);
+      await Promise.all(batch.map(async (product: any) => {
+        if (product.image_url) return;
+        const imageUrl = await extractShopeeImage(product.product_url);
+        if (imageUrl) {
+          product.image_url = imageUrl;
+          imageFound += 1;
+        } else {
+          imageNotFound += 1;
+        }
+      }));
+    }
     const saved = await supabaseRequest("products?on_conflict=product_url", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=representation" },
@@ -666,6 +757,8 @@ app.post("/api/imported-products", async (req, res) => {
           ? saved.length
           : 0,
       skipped: products.length - cleaned.length,
+      imageFound,
+      imageNotFound,
     });
   } catch (error: any) {
     console.error("Could not save imported products to Supabase:", error);
