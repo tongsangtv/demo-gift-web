@@ -1,7 +1,6 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
-import fs from 'fs/promises';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { GIFTS_DATABASE } from './src/data/gifts';
@@ -445,20 +444,55 @@ YÊU CẦU BẮT BUỘC:
 });
 
 
-// Shopee Affiliate CSV imports. The CSV is uploaded by the site owner after
-// exporting/downloading product data from an authorized Shopee Affiliate source.
-const importedProductsDir = process.env.DATA_DIR || path.join(__dirname, 'data');
-const importedProductsFile = path.join(importedProductsDir, 'shopee-products.json');
+// Shopee Affiliate CSV imports backed by Supabase.
+// SUPABASE_SECRET_KEY is used only on this server and must never be exposed to the browser.
+function getSupabaseConfig() {
+  const url = process.env.SUPABASE_URL?.trim().replace(/\/+$/, '');
+  const key = process.env.SUPABASE_SECRET_KEY?.trim();
+  if (!url || !key) throw new Error('Chưa cấu hình SUPABASE_URL hoặc SUPABASE_SECRET_KEY trên máy chủ.');
+  return { url, key };
+}
+
+async function supabaseRequest(endpoint: string, init: RequestInit = {}) {
+  const { url, key } = getSupabaseConfig();
+  const response = await fetch(`${url}/rest/v1/${endpoint}`, {
+    ...init,
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      ...(init.headers || {}),
+    },
+  });
+  const body = await response.text();
+  if (!response.ok) {
+    console.error('Supabase request failed:', response.status, body);
+    throw new Error(`Supabase trả về lỗi ${response.status}. Hãy kiểm tra bảng products và quyền truy cập API.`);
+  }
+  return body ? JSON.parse(body) : null;
+}
+
+function toClientProduct(row: any) {
+  return {
+    id: String(row.id),
+    title: row.name,
+    price: Number(row.price) || 0,
+    originalPrice: row.original_price == null ? undefined : Number(row.original_price),
+    image: row.image_url || '/images/gift_greeting_card.jpg',
+    productUrl: row.product_url,
+    categoryName: row.category || 'Quà tặng khác',
+    shortDesc: 'Sản phẩm được nhập từ danh sách Shopee Affiliate.',
+    source: row.source || 'shopee',
+  };
+}
 
 app.get('/api/imported-products', async (_req, res) => {
   try {
-    const raw = await fs.readFile(importedProductsFile, 'utf8');
-    const products = JSON.parse(raw);
-    return res.json({ products: Array.isArray(products) ? products : [] });
+    const rows = await supabaseRequest('products?select=id,name,price,original_price,image_url,product_url,category,source&order=created_at.desc');
+    return res.json({ products: Array.isArray(rows) ? rows.map(toClientProduct) : [] });
   } catch (error: any) {
-    if (error?.code === 'ENOENT') return res.json({ products: [] });
     console.error('Could not read imported products:', error);
-    return res.status(500).json({ error: 'Không thể đọc kho sản phẩm đã nhập.' });
+    return res.status(500).json({ error: error?.message || 'Không thể đọc kho sản phẩm từ Supabase.' });
   }
 });
 
@@ -474,43 +508,45 @@ app.post('/api/imported-products', async (req, res) => {
     return res.status(400).json({ error: 'Mỗi lần chỉ được nhập tối đa 2.000 sản phẩm.' });
   }
 
-  const cleaned = products.map((item: any, index: number) => {
+  const cleaned = products.map((item: any) => {
     const title = String(item?.title || '').trim().slice(0, 300);
     const productUrl = String(item?.productUrl || '').trim();
     const image = String(item?.image || '').trim();
     const price = Number(item?.price);
+    const originalPrice = item?.originalPrice == null || item.originalPrice === ''
+      ? null : Number(item.originalPrice);
     if (!title || !Number.isFinite(price) || price < 0 || !/^https?:\/\//i.test(productUrl)) return null;
     return {
-      ...item,
-      id: String(item?.id || `shopee-${Buffer.from(productUrl).toString('hex').slice(0, 24)}-${index}`),
-      title,
+      name: title,
       price: Math.round(price),
-      productUrl,
-      image: /^https?:\/\//i.test(image) ? image : '/images/gift_greeting_card.jpg',
+      original_price: Number.isFinite(originalPrice) && originalPrice >= 0 ? Math.round(originalPrice) : null,
+      image_url: /^https?:\/\//i.test(image) ? image : null,
+      product_url: productUrl,
+      category: String(item?.categoryName || 'Quà tặng khác').slice(0, 120),
       source: 'shopee',
+      updated_at: new Date().toISOString(),
     };
   }).filter(Boolean);
 
+  if (cleaned.length === 0) {
+    return res.status(400).json({ error: 'Không tìm thấy sản phẩm hợp lệ để lưu.' });
+  }
+
   try {
-    await fs.mkdir(path.dirname(importedProductsFile), { recursive: true });
-    // Merge by product URL so importing a newer CSV updates existing products.
-    let previous: any[] = [];
-    try {
-      const raw = await fs.readFile(importedProductsFile, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) previous = parsed;
-    } catch (error: any) {
-      if (error?.code !== 'ENOENT') throw error;
-    }
-    const byUrl = new Map<string, any>();
-    previous.forEach((item) => byUrl.set(String(item.productUrl), item));
-    cleaned.forEach((item: any) => byUrl.set(item.productUrl, item));
-    const merged = Array.from(byUrl.values());
-    await fs.writeFile(importedProductsFile, JSON.stringify(merged, null, 2), 'utf8');
-    return res.json({ imported: cleaned.length, total: merged.length, skipped: products.length - cleaned.length });
-  } catch (error) {
-    console.error('Could not save imported products:', error);
-    return res.status(500).json({ error: 'Không thể lưu sản phẩm. Hãy kiểm tra quyền ghi dữ liệu trên máy chủ.' });
+    const saved = await supabaseRequest('products?on_conflict=product_url', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      body: JSON.stringify(cleaned),
+    });
+    const totalRows = await supabaseRequest('products?select=id');
+    return res.json({
+      imported: cleaned.length,
+      total: Array.isArray(totalRows) ? totalRows.length : (Array.isArray(saved) ? saved.length : 0),
+      skipped: products.length - cleaned.length,
+    });
+  } catch (error: any) {
+    console.error('Could not save imported products to Supabase:', error);
+    return res.status(500).json({ error: error?.message || 'Không thể lưu sản phẩm vào Supabase.' });
   }
 });
 

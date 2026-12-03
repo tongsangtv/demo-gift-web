@@ -40,6 +40,14 @@ Optional: `original_price`, `image_url`, `category`. Use the **Tải CSV mẫu**
 
 Set `PRODUCT_IMPORT_TOKEN` to a long random secret in the hosting environment. The import panel asks for this token; it is sent only to the site's own backend in the `x-import-token` header.
 
-For Render, attach a Persistent Disk (for example mounted at `/var/data`) and set `DATA_DIR=/var/data`. Without persistent storage, imported products may be lost when the service is redeployed or its instance is replaced.
+### Supabase storage (recommended for Render Free)
+
+Run [`docs/supabase-setup.sql`](docs/supabase-setup.sql) in Supabase SQL Editor. Then set these Render Environment variables:
+
+- `SUPABASE_URL` — Project URL from Supabase.
+- `SUPABASE_SECRET_KEY` — Secret key from Supabase. Server-side only; never put it in frontend code or commit it to GitHub.
+- `PRODUCT_IMPORT_TOKEN` — A long random secret used by the CSV import form.
+
+The Express server reads and writes the `products` table through Supabase's REST API. Product URLs are unique, so re-importing a URL updates the existing row. A Render Persistent Disk is not required for this database-backed product catalog.
 
 Imported products are merged by Affiliate product URL. Re-importing a product updates its existing record. `GET /api/imported-products` returns the current imported catalog; `POST /api/imported-products` is protected by `PRODUCT_IMPORT_TOKEN`.
