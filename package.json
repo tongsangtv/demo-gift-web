@@ -8,7 +8,8 @@
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --target=node18 --outfile=dist/server.js --external:express --external:dotenv --external:@google/genai --external:vite",
     "start": "node dist/server.js",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:shopee-parser": "node --test tests/shopee-image-parser.test.js"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -67,9 +67,8 @@ already present. Then set these Render Environment variables:
   it in frontend code or commit it to GitHub.
 - `PRODUCT_IMPORT_TOKEN` — A long random secret used by the CSV import form.
 - `ZENROWS_API_KEY` — Optional API key from ZenRows; the server uses it only on
-  the backend to proxy Shopee's item JSON endpoint and, if needed, render the
-  product page with JavaScript and a premium proxy. Keep it in Render Environment
-  Variables, never in frontend code or GitHub.
+  the backend to render the Shopee product page with JavaScript and a premium
+  proxy. Keep it in Render Environment Variables, never in frontend code or GitHub.
 - `ZENROWS_PROXY_COUNTRY` — Optional two-letter country code for the proxy; defaults
   to `vn`.
 - `ZENROWS_WAIT_MS` — Optional wait after the browser-rendered product page loads;
@@ -83,11 +82,12 @@ A Render Persistent Disk is not required for this database-backed catalog.
 
 ### Shopee image lookup troubleshooting
 
-The importer tries the direct `/api/v4/item/get` endpoint first. If Shopee blocks
-Render, it retries that JSON endpoint through ZenRows' premium proxy, then checks
-the direct product-page HTML, and finally requests the rendered product page through
+The importer tries the direct `/api/v4/item/get` endpoint first, then checks the
+direct product-page HTML, and finally requests the rendered product page through
 ZenRows. The HTML parser checks Open Graph metadata, JSON-LD, serialized application
-state (including image IDs), and Shopee CDN URLs. Render logs identify which stage
+state, raw JavaScript/escaped page-state fields (`image_id` and `image_hash`), legacy
+`images` arrays, and Shopee CDN URLs. It does not send the Shopee JSON API request
+through ZenRows because that route returned HTTP 400 in the observed deployment. Render logs identify which stage
 failed and include safe response diagnostics, not the ZenRows API key. If all methods
 fail, an existing `image_url` is retained and a new blank image remains blank.
 Premium proxy and JavaScript rendering use additional ZenRows credits; check the
