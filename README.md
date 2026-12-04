@@ -29,8 +29,11 @@ Affiliate tracking link:
 
 - `product_url` (required) — direct product page in the form
   `https://shopee.vn/product/SHOP_ID/ITEM_ID`. The server uses this page for a
-  best-effort lookup of its public image metadata. The server follows normal
-  redirects and checks Open Graph/Twitter metadata plus JSON-LD when available.
+  best-effort image lookup. The server first tries Shopee's undocumented public
+  `/api/v4/item/get` product-detail endpoint with a 9-second timeout, validates
+  the returned product IDs and image value, then falls back to public HTML
+  metadata (Open Graph/Twitter and JSON-LD). The endpoint can change or reject
+  requests, so image retrieval is never guaranteed.
 - `affiliate_url` (recommended) — the Affiliate link created in Shopee
   Affiliate. The “Mua trên Shopee” button uses this URL. Keep it unchanged.
 - `product_name` and `price` (required) — product title and current VND price.
@@ -38,14 +41,14 @@ Affiliate tracking link:
   metadata lookup. Leave it blank to let the server try.
 - `original_price` and `category` are optional.
 
-The image lookup reads public product-page HTML only. Shopee may return a challenge,
-block a server request, or omit public image metadata; in that case the product is
-still imported. When re-importing a product, an existing image and Affiliate URL
-are retained if the CSV leaves those optional fields blank. A supplied
+The image lookup first tries Shopee's undocumented public item-detail endpoint,
+then falls back to public product-page HTML metadata. Both methods are best-effort:
+Shopee may change the endpoint, reject a request, return a challenge, or omit image
+metadata; in that case the product is still imported. Each API request has a
+9-second timeout. When re-importing a product, an existing image and Affiliate URL
+are retained if the CSV leaves those optional columns blank. A supplied
 `affiliate_url` remains the purchase-button destination and is stored separately
-from `product_url`. This project does not call an undocumented Shopee API, bypass
-anti-bot controls, or guarantee that all product images can be retrieved. The
-import response reports how many new images were found.
+from `product_url`. The import response reports how many new images were found.
 
 ### Server configuration
 
@@ -72,4 +75,8 @@ A Render Persistent Disk is not required for this database-backed catalog.
 
 ### Shopee image lookup troubleshooting
 
-The importer checks Open Graph/Twitter metadata, nested JSON-LD, and public image CDN URLs embedded in the product page. Shopee may still return a verification page or omit public metadata; in that case the server logs the reason and leaves an existing `image_url` unchanged. A blank `image_url` cannot be populated when Shopee blocks the server request.
+The importer first checks the public (undocumented) `/api/v4/item/get` endpoint,
+then checks Open Graph/Twitter metadata, nested JSON-LD, and CDN image URLs embedded
+in the product page. Render logs distinguish API HTTP errors, timeouts, invalid
+product data, missing image values, and HTML fallback results. If both methods fail,
+an existing `image_url` is retained and a new blank image remains blank.

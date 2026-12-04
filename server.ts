@@ -573,23 +573,127 @@ function toClientProduct(row: any) {
   };
 }
 
-// Read only the public HTML metadata of a Shopee product page. This is a
-// best-effort image lookup, not an undocumented API or an anti-bot bypass.
-function getShopeeProductUrl(rawUrl: string): string | null {
+// Shopee's public product-detail endpoint is undocumented and may change or
+// reject server requests. Treat it as best-effort only; never let it affect
+// product fields or Affiliate URLs. HTML metadata remains the fallback.
+function getShopeeProductIds(rawUrl: string): { shopId: string; itemId: string } | null {
   try {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
     if (host !== "shopee.vn" && host !== "www.shopee.vn") return null;
-
-    // Shopee links are commonly shared in either /product/shopId/itemId
-    // or SEO form /product-name-i.shopId.itemId.
     const pathMatch = parsed.pathname.match(/^\/product\/(\d+)\/(\d+)\/?$/i);
     const seoMatch = parsed.pathname.match(/-i\.(\d+)\.(\d+)(?:\/|$)/i);
     const match = pathMatch || seoMatch;
     if (!match) return null;
-    return `https://shopee.vn/product/${match[1]}/${match[2]}`;
+    return { shopId: match[1], itemId: match[2] };
   } catch {
     return null;
+  }
+}
+
+function getShopeeProductUrl(rawUrl: string): string | null {
+  const ids = getShopeeProductIds(rawUrl);
+  return ids ? `https://shopee.vn/product/${ids.shopId}/${ids.itemId}` : null;
+}
+
+function collectShopeeImageValues(
+  value: any,
+  output: string[],
+  depth = 0,
+  insideImageField = false,
+): void {
+  if (!value || depth > 10 || output.length >= 100) return;
+  if (typeof value === "string") {
+    if (insideImageField) output.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value.slice(0, 30)) {
+      collectShopeeImageValues(entry, output, depth + 1, insideImageField);
+    }
+    return;
+  }
+  if (typeof value !== "object") return;
+
+  // Walk wrapper objects such as data.item, but only collect strings once
+  // they occur beneath a known image-related field.
+  for (const [key, nested] of Object.entries(value)) {
+    const isImageField = /^(image|images|image_id|image_id_list|image_url|image_url_list|cover_image)$/i.test(key);
+    collectShopeeImageValues(nested, output, depth + 1, insideImageField || isImageField);
+    if (output.length >= 100) return;
+  }
+}
+
+function toShopeeCdnImage(value: string): string | null {
+  const candidate = value.trim();
+  if (!candidate) return null;
+  if (/^https:\/\//i.test(candidate)) {
+    return isAllowedShopeeImage(candidate, "https://shopee.vn/");
+  }
+  // Image IDs are opaque CDN path segments. Reject slashes, query strings,
+  // whitespace and other characters rather than constructing an unsafe URL.
+  if (!/^[a-z0-9_-]{8,160}$/i.test(candidate)) return null;
+  return `https://down-vn.img.susercontent.com/file/${candidate}`;
+}
+
+async function extractShopeeImageFromApi(
+  shopId: string,
+  itemId: string,
+): Promise<string | null> {
+  const endpoint = `https://shopee.vn/api/v4/item/get?itemid=${encodeURIComponent(itemId)}&shopid=${encodeURIComponent(shopId)}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const response = await fetch(endpoint, {
+      method: "GET",
+      redirect: "error",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "application/json, text/plain, */*",
+        "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+        Referer: `https://shopee.vn/product/${shopId}/${itemId}`,
+        "X-Requested-With": "XMLHttpRequest",
+      },
+    });
+    if (!response.ok) {
+      console.warn(`Shopee item API returned HTTP ${response.status} for ${shopId}/${itemId}`);
+      return null;
+    }
+
+    const payload: any = await response.json();
+    const data = payload?.data;
+    if (!data || typeof data !== "object" || payload?.error) {
+      console.warn(`Shopee item API returned no product data for ${shopId}/${itemId}; error=${String(payload?.error || payload?.error_msg || "none")}`);
+      return null;
+    }
+
+    // If the response includes identifiers, require them to match the URL.
+    const returnedShopId = data.shopid ?? data.shop_id ?? data.item?.shopid ?? data.item?.shop_id;
+    const returnedItemId = data.itemid ?? data.item_id ?? data.item?.itemid ?? data.item?.item_id;
+    if ((returnedShopId != null && String(returnedShopId) !== shopId) ||
+        (returnedItemId != null && String(returnedItemId) !== itemId)) {
+      console.warn(`Shopee item API returned mismatched product identifiers for ${shopId}/${itemId}`);
+      return null;
+    }
+
+    const values: string[] = [];
+    collectShopeeImageValues(data, values);
+    for (const value of values) {
+      const image = toShopeeCdnImage(value);
+      if (image) {
+        console.info(`Shopee image found through item API for ${shopId}/${itemId}`);
+        return image;
+      }
+    }
+    console.warn(`Shopee item API loaded but contained no valid image for ${shopId}/${itemId}`);
+    return null;
+  } catch (error: any) {
+    const reason = error?.name === "AbortError" ? "timeout after 9000ms" : (error?.message || error?.name || "unknown error");
+    console.warn(`Shopee item API lookup failed for ${shopId}/${itemId}: ${reason}`);
+    return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -658,6 +762,13 @@ async function extractShopeeImage(productUrl: string): Promise<string | null> {
   if (!canonicalUrl) {
     console.warn("Shopee image lookup skipped: unsupported product URL", productUrl);
     return null;
+  }
+
+  const ids = getShopeeProductIds(productUrl);
+  if (ids) {
+    const apiImage = await extractShopeeImageFromApi(ids.shopId, ids.itemId);
+    if (apiImage) return apiImage;
+    console.info(`Shopee item API fallback: trying public HTML metadata for ${ids.shopId}/${ids.itemId}`);
   }
 
   const controller = new AbortController();
