@@ -27,28 +27,28 @@ content-based weighted rules instead.
 The importer stores the canonical Shopee product page separately from the
 Affiliate tracking link:
 
-- `product_url` (required) — direct product page in the form
-  `https://shopee.vn/product/SHOP_ID/ITEM_ID`. The server uses this page for a
-  best-effort image lookup. The server first tries Shopee's undocumented public
-  `/api/v4/item/get` product-detail endpoint with a 9-second timeout, validates
-  the returned product IDs and image value, then falls back to public HTML
-  metadata (Open Graph/Twitter and JSON-LD). The endpoint can change or reject
-  requests, so image retrieval is never guaranteed.
-- `affiliate_url` (recommended) — the Affiliate link created in Shopee
-  Affiliate. The “Mua trên Shopee” button uses this URL. Keep it unchanged.
+- `product_url` (optional when `affiliate_url` is provided) — direct product page
+  in the form `https://shopee.vn/product/SHOP_ID/ITEM_ID`. If it is blank, the
+  server tries to resolve the Affiliate redirect and derive the canonical URL
+  used as the database key.
+- `affiliate_url` (required when `product_url` is blank; otherwise recommended)
+  — the Affiliate link created in Shopee Affiliate. The “Mua trên Shopee” button
+  uses this exact URL. Keep it unchanged so its tracking parameters are retained.
 - `product_name` and `price` (required) — product title and current VND price.
 - `image_url` (optional) — if supplied, this image is used instead of attempting
   metadata lookup. Leave it blank to let the server try.
 - `original_price` and `category` are optional.
 
-The image lookup first tries Shopee's undocumented public item-detail endpoint,
-then falls back to public product-page HTML metadata. Both methods are best-effort:
-Shopee may change the endpoint, reject a request, return a challenge, or omit image
-metadata; in that case the product is still imported. Each API request has a
-9-second timeout. When re-importing a product, an existing image and Affiliate URL
-are retained if the CSV leaves those optional columns blank. A supplied
-`affiliate_url` remains the purchase-button destination and is stored separately
-from `product_url`. The import response reports how many new images were found.
+The image lookup uses three best-effort steps: Shopee's undocumented item-detail
+endpoint, direct public product-page HTML, then (when configured) ZenRows with
+JavaScript rendering and a premium proxy. The external provider is only called
+when the first two methods do not find an image. Shopee may still block a request,
+return a challenge, or omit image metadata; in that case the product is imported
+and an existing saved image is retained. When re-importing a product, an existing
+image and Affiliate URL are retained if the CSV leaves those optional columns
+blank. The `affiliate_url` remains the purchase-button destination and is stored
+separately from `product_url`. The import response reports how many new images were
+found.
 
 ### Server configuration
 
@@ -66,6 +66,11 @@ already present. Then set these Render Environment variables:
 - `SUPABASE_SECRET_KEY` — Secret key from Supabase. Server-side only; never put
   it in frontend code or commit it to GitHub.
 - `PRODUCT_IMPORT_TOKEN` — A long random secret used by the CSV import form.
+- `ZENROWS_API_KEY` — Optional API key from ZenRows; the server uses it only as
+  a fallback to fetch Shopee pages with JavaScript rendering and a premium proxy.
+  Keep it in Render Environment Variables, never in frontend code or GitHub.
+- `ZENROWS_PROXY_COUNTRY` — Optional two-letter country code for the proxy; defaults
+  to `vn`.
 
 The Express server reads and writes the `products` table through Supabase REST.
 `product_url` is unique, so re-importing the same product page updates its row.
@@ -76,7 +81,9 @@ A Render Persistent Disk is not required for this database-backed catalog.
 ### Shopee image lookup troubleshooting
 
 The importer first checks the public (undocumented) `/api/v4/item/get` endpoint,
-then checks Open Graph/Twitter metadata, nested JSON-LD, and CDN image URLs embedded
-in the product page. Render logs distinguish API HTTP errors, timeouts, invalid
-product data, missing image values, and HTML fallback results. If both methods fail,
-an existing `image_url` is retained and a new blank image remains blank.
+then direct product-page HTML, and finally ZenRows if `ZENROWS_API_KEY` is set.
+Render logs distinguish Shopee API errors, direct HTML failures, missing image
+metadata, and external provider errors. If all methods fail, an existing
+`image_url` is retained and a new blank image remains blank. ZenRows requests with
+JavaScript rendering and premium proxies may consume more credits than a standard
+request; check the provider's current pricing before importing large CSV files.

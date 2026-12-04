@@ -849,6 +849,109 @@ function extractImageCandidatesFromMarkup(html: string): string[] {
   return [...new Set(candidates)];
 }
 
+function extractShopeeImageFromHtml(html: string, pageUrl: string): string | null {
+  if (!html) return null;
+  if (/captcha|verify\s+you\s+are\s+human|robot\s+check/i.test(html.slice(0, 150000))) {
+    return null;
+  }
+
+  const metadataKeys = ["og:image", "og:image:secure_url", "twitter:image", "twitter:image:src", "image"];
+  for (const key of metadataKeys) {
+    const candidate = getMetaContent(html, key);
+    if (candidate) {
+      const image = isAllowedShopeeImage(candidate, pageUrl);
+      if (image) return image;
+    }
+  }
+
+  // JSON-LD can contain nested Product/Offer objects, so walk all object values.
+  const jsonLdBlocks = html.match(/<script[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi) || [];
+  for (const block of jsonLdBlocks) {
+    const json = block.replace(/^<[\s\S]*?>/, "").replace(/<\/script>$/i, "");
+    try {
+      const data = JSON.parse(json);
+      const candidates: string[] = [];
+      const visit = (value: any) => {
+        if (!value || typeof value !== "object") return;
+        if (typeof value.image === "string") candidates.push(value.image);
+        else if (Array.isArray(value.image)) value.image.forEach((item: any) => {
+          if (typeof item === "string") candidates.push(item);
+          else if (item?.url) candidates.push(String(item.url));
+        });
+        else if (value.image?.url) candidates.push(String(value.image.url));
+        Object.values(value).forEach(visit);
+      };
+      visit(data);
+      for (const candidate of candidates) {
+        const image = isAllowedShopeeImage(candidate, pageUrl);
+        if (image) return image;
+      }
+    } catch { /* Ignore malformed JSON-LD. */ }
+  }
+
+  // Last resort: locate public Shopee CDN image URLs embedded in page state.
+  for (const candidate of extractImageCandidatesFromMarkup(html)) {
+    const image = isAllowedShopeeImage(candidate, pageUrl);
+    if (image) return image;
+  }
+  return null;
+}
+
+/**
+ * Fetch a Shopee product page through ZenRows. It is an optional paid service:
+ * configure ZENROWS_API_KEY on the server only. JS rendering + a premium proxy
+ * are enabled because Shopee may block ordinary datacenter requests.
+ */
+async function extractShopeeImageWithZenRows(productUrl: string): Promise<string | null> {
+  const apiKey = process.env.ZENROWS_API_KEY?.trim();
+  if (!apiKey) {
+    console.info("Shopee scraping provider skipped: ZENROWS_API_KEY is not configured");
+    return null;
+  }
+
+  const endpoint = new URL("https://api.zenrows.com/v1/");
+  endpoint.searchParams.set("apikey", apiKey);
+  endpoint.searchParams.set("url", productUrl);
+  endpoint.searchParams.set("js_render", "true");
+  endpoint.searchParams.set("premium_proxy", "true");
+  // Ask for a Vietnam exit IP to receive the localized Shopee product page.
+  endpoint.searchParams.set("proxy_country", process.env.ZENROWS_PROXY_COUNTRY?.trim() || "vn");
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 55000);
+  try {
+    const response = await fetch(endpoint.toString(), {
+      method: "GET",
+      redirect: "error",
+      signal: controller.signal,
+      headers: {
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+      },
+    });
+    if (!response.ok) {
+      console.warn(`Shopee scraping provider returned HTTP ${response.status}`);
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const html = (await response.text()).slice(0, 8_000_000);
+    const image = extractShopeeImageFromHtml(html, productUrl);
+    if (!image) {
+      console.warn("Shopee scraping provider returned HTML but no valid Shopee CDN image was found");
+      return null;
+    }
+    console.info("Shopee product image found through external scraping provider");
+    return image;
+  } catch (error: any) {
+    const reason = error?.name === "AbortError" ? "timeout after 55000ms" : (error?.message || error?.name || "unknown error");
+    console.warn(`Shopee scraping provider lookup failed: ${reason}`);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function extractShopeeImage(productUrl: string): Promise<string | null> {
   const canonicalUrl = getShopeeProductUrl(productUrl);
   if (!canonicalUrl) {
@@ -876,71 +979,33 @@ async function extractShopeeImage(productUrl: string): Promise<string | null> {
         "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
       },
     });
-    if (!response.ok) {
-      console.warn(`Shopee image lookup returned HTTP ${response.status} for ${canonicalUrl}`);
-      return null;
-    }
-    const finalUrl = new URL(response.url || canonicalUrl);
-    const finalHost = finalUrl.hostname.toLowerCase();
-    if (finalHost !== "shopee.vn" && finalHost !== "www.shopee.vn") {
-      console.warn("Shopee image lookup redirected outside Shopee", response.url);
-      return null;
-    }
 
-    const html = (await response.text()).slice(0, 6_000_000);
-    if (/captcha|verify\s+you\s+are\s+human|robot\s+check/i.test(html.slice(0, 100000))) {
-      console.warn("Shopee returned a verification page; image extraction is unavailable for", canonicalUrl);
-      return null;
-    }
-
-    const metadataKeys = ["og:image", "og:image:secure_url", "twitter:image", "twitter:image:src", "image"];
-    for (const key of metadataKeys) {
-      const candidate = getMetaContent(html, key);
-      if (candidate) {
-        const image = isAllowedShopeeImage(candidate, finalUrl.toString());
-        if (image) return image;
+    if (response.ok) {
+      const finalUrl = new URL(response.url || canonicalUrl);
+      const finalHost = finalUrl.hostname.toLowerCase();
+      if (finalHost === "shopee.vn" || finalHost === "www.shopee.vn") {
+        const html = (await response.text()).slice(0, 6_000_000);
+        const directImage = extractShopeeImageFromHtml(html, finalUrl.toString());
+        if (directImage) return directImage;
+        console.warn("Shopee page loaded but no public product image metadata was found", canonicalUrl);
+      } else {
+        console.warn("Shopee image lookup redirected outside Shopee", response.url);
+        await response.body?.cancel().catch(() => undefined);
       }
+    } else {
+      console.warn(`Shopee image lookup returned HTTP ${response.status} for ${canonicalUrl}`);
+      await response.body?.cancel().catch(() => undefined);
     }
-
-    // JSON-LD can contain nested Product/Offer objects, so walk all object
-    // values rather than only @graph and top-level arrays.
-    const jsonLdBlocks = html.match(/<script[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi) || [];
-    for (const block of jsonLdBlocks) {
-      const json = block.replace(/^<[\s\S]*?>/, "").replace(/<\/script>$/i, "");
-      try {
-        const data = JSON.parse(json);
-        const candidates: string[] = [];
-        const visit = (value: any) => {
-          if (!value || typeof value !== "object") return;
-          if (typeof value.image === "string") candidates.push(value.image);
-          else if (Array.isArray(value.image)) value.image.forEach((item: any) => {
-            if (typeof item === "string") candidates.push(item);
-            else if (item?.url) candidates.push(String(item.url));
-          });
-          else if (value.image?.url) candidates.push(String(value.image.url));
-          Object.values(value).forEach(visit);
-        };
-        visit(data);
-        for (const candidate of candidates) {
-          const image = isAllowedShopeeImage(candidate, finalUrl.toString());
-          if (image) return image;
-        }
-      } catch { /* Ignore malformed JSON-LD. */ }
-    }
-
-    // Last resort: locate public CDN image URLs embedded in page state.
-    for (const candidate of extractImageCandidatesFromMarkup(html)) {
-      const image = isAllowedShopeeImage(candidate, finalUrl.toString());
-      if (image) return image;
-    }
-    console.warn("Shopee page loaded but no public product image metadata was found", canonicalUrl);
-    return null;
   } catch (error: any) {
-    console.warn("Shopee product image lookup failed:", error?.name || error?.message || error);
-    return null;
+    const reason = error?.name === "AbortError" ? "timeout after 15000ms" : (error?.message || error?.name || "unknown error");
+    console.warn(`Shopee product image lookup failed: ${reason}`);
   } finally {
     clearTimeout(timeout);
   }
+
+  // Last fallback: a browser-rendered request via ZenRows, after the native
+  // Shopee API and direct HTML methods have failed.
+  return await extractShopeeImageWithZenRows(canonicalUrl);
 }
 
 app.get("/api/imported-products", async (_req, res) => {

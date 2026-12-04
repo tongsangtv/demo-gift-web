@@ -109,8 +109,8 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         const index = headers.findIndex((header) => aliases.map(normalizeHeader).includes(header));
         if (index >= 0) indexes[key] = index;
       });
-      if (indexes.title === undefined || indexes.price === undefined || indexes.productUrl === undefined) {
-        throw new Error('Thiếu cột bắt buộc: tên sản phẩm và giá; cần có product_url hoặc affiliate_url. Hãy tải file mẫu để xem định dạng.');
+      if (indexes.title === undefined || indexes.price === undefined || (indexes.productUrl === undefined && indexes.affiliateUrl === undefined)) {
+        throw new Error('Thiếu cột bắt buộc: product_name, price và ít nhất một trong hai cột product_url/affiliate_url. Hãy tải file mẫu để xem định dạng.');
       }
       const products: ImportedProduct[] = rows.slice(1).map((row, index) => {
         const title = getValue(row, indexes, 'title');
@@ -130,7 +130,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
           shortDesc: 'Sản phẩm được nhập từ danh sách Shopee Affiliate.',
         };
       }).filter((item) => item.title && Number.isFinite(item.price) && item.price >= 0 && (/^https?:\/\//i.test(item.productUrl) || /^https?:\/\//i.test(item.affiliateUrl)));
-      if (!products.length) throw new Error('Không tìm thấy dòng hợp lệ. Kiểm tra giá và product_url hoặc affiliate_url trong CSV.');
+      if (!products.length) throw new Error('Không tìm thấy dòng hợp lệ. Kiểm tra giá và link product_url/affiliate_url trong CSV.');
       if (!adminToken.trim()) throw new Error('Nhập mã quản trị PRODUCT_IMPORT_TOKEN trước khi tải CSV.');
       let imported = 0;
       let skipped = 0;
