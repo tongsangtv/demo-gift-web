@@ -29,7 +29,8 @@ Affiliate tracking link:
 
 - `product_url` (required) — direct product page in the form
   `https://shopee.vn/product/SHOP_ID/ITEM_ID`. The server uses this page for a
-  best-effort lookup of its public Open Graph image metadata.
+  best-effort lookup of its public image metadata. The server follows normal
+  redirects and checks Open Graph/Twitter metadata plus JSON-LD when available.
 - `affiliate_url` (recommended) — the Affiliate link created in Shopee
   Affiliate. The “Mua trên Shopee” button uses this URL. Keep it unchanged.
 - `product_name` and `price` (required) — product title and current VND price.
@@ -37,11 +38,14 @@ Affiliate tracking link:
   metadata lookup. Leave it blank to let the server try.
 - `original_price` and `category` are optional.
 
-The image lookup reads public HTML metadata only. Shopee may return a challenge,
-block a server request, or omit `og:image`; in that case the product is still
-imported but the default placeholder is shown. This project does not call an
-undocumented Shopee API, bypass anti-bot controls, or guarantee that all product
-images can be retrieved. The import response reports how many images were found.
+The image lookup reads public product-page HTML only. Shopee may return a challenge,
+block a server request, or omit public image metadata; in that case the product is
+still imported. When re-importing a product, an existing image and Affiliate URL
+are retained if the CSV leaves those optional fields blank. A supplied
+`affiliate_url` remains the purchase-button destination and is stored separately
+from `product_url`. This project does not call an undocumented Shopee API, bypass
+anti-bot controls, or guarantee that all product images can be retrieved. The
+import response reports how many new images were found.
 
 ### Server configuration
 

@@ -597,42 +597,105 @@ function decodeHtmlAttribute(value: string): string {
     .replace(/&gt;/g, ">");
 }
 
+function isAllowedShopeeImage(rawUrl: string, pageUrl: string): string | null {
+  try {
+    const image = new URL(rawUrl, pageUrl);
+    const host = image.hostname.toLowerCase();
+    const allowed =
+      host === "susercontent.com" ||
+      host.endsWith(".susercontent.com") ||
+      host === "shopee.vn" ||
+      host.endsWith(".shopee.vn");
+    if (image.protocol !== "https:" || !allowed) return null;
+    return image.toString();
+  } catch {
+    return null;
+  }
+}
+
+function getMetaContent(html: string, key: string): string | null {
+  const tags = html.match(/<meta\b[^>]*>/gi) || [];
+  for (const tag of tags) {
+    const attrs: Record<string, string> = {};
+    for (const match of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+      attrs[match[1].toLowerCase()] = decodeHtmlAttribute(match[2] ?? match[3] ?? match[4] ?? "");
+    }
+    const property = (attrs.property || attrs.name || attrs.itemprop || "").toLowerCase();
+    if (property === key.toLowerCase() && attrs.content) return attrs.content;
+  }
+  return null;
+}
+
 async function extractShopeeImage(productUrl: string): Promise<string | null> {
   const canonicalUrl = getShopeeProductUrl(productUrl);
   if (!canonicalUrl) return null;
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4000);
+  const timeout = setTimeout(() => controller.abort(), 10000);
   try {
-    const response = await fetch(canonicalUrl, {
-      method: "GET",
-      redirect: "error",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml",
-        "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
-      },
-    });
-    if (!response.ok) return null;
-    const finalHost = new URL(response.url).hostname.toLowerCase();
-    if (finalHost !== "shopee.vn" && finalHost !== "www.shopee.vn") return null;
-    const html = (await response.text()).slice(0, 2_000_000);
-    const candidates = [
-      /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
-      /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i,
+    const headers = {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+      Accept: "text/html,application/xhtml+xml",
+      "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+    };
+    let currentUrl = canonicalUrl;
+    let response: Response | null = null;
+    // Follow only Shopee-owned redirects; never fetch an arbitrary redirect target.
+    for (let redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
+      const current = new URL(currentUrl);
+      const host = current.hostname.toLowerCase();
+      if (current.protocol !== "https:" || (host !== "shopee.vn" && host !== "www.shopee.vn")) return null;
+      response = await fetch(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+        headers,
+      });
+      if (![301, 302, 303, 307, 308].includes(response.status)) break;
+      const location = response.headers.get("location");
+      if (!location || redirectCount === 5) return null;
+      currentUrl = new URL(location, currentUrl).toString();
+    }
+    if (!response?.ok) return null;
+
+    const pageUrl = currentUrl;
+    const html = (await response.text()).slice(0, 4_000_000);
+    const metadataKeys = [
+      "og:image",
+      "og:image:secure_url",
+      "twitter:image",
+      "twitter:image:src",
+      "image",
     ];
-    for (const pattern of candidates) {
-      const match = html.match(pattern);
-      if (!match?.[1]) continue;
-      const imageUrl = decodeHtmlAttribute(match[1].trim());
+    for (const key of metadataKeys) {
+      const candidate = getMetaContent(html, key);
+      if (candidate) {
+        const image = isAllowedShopeeImage(candidate, pageUrl);
+        if (image) return image;
+      }
+    }
+
+    // Some Shopee page versions expose the primary image in JSON-LD instead
+    // of Open Graph metadata. Read only public page markup; no private API.
+    const jsonLdBlocks = html.match(/<script[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi) || [];
+    for (const block of jsonLdBlocks) {
+      const json = block.replace(/^<[\s\S]*?>/, "").replace(/<\/script>$/i, "");
       try {
-        const image = new URL(imageUrl);
-        if (image.protocol === "https:" && (image.hostname === "susercontent.com" || image.hostname.endsWith(".susercontent.com"))) {
-          return image.toString();
+        const data = JSON.parse(json);
+        const candidates: unknown[] = [];
+        const visit = (value: any) => {
+          if (!value || typeof value !== "object") return;
+          if (typeof value.image === "string") candidates.push(value.image);
+          else if (Array.isArray(value.image)) candidates.push(...value.image);
+          if (value["@graph"]) visit(value["@graph"]);
+          if (Array.isArray(value)) value.forEach(visit);
+        };
+        visit(data);
+        for (const candidate of candidates) {
+          const image = isAllowedShopeeImage(String(candidate), pageUrl);
+          if (image) return image;
         }
-      } catch { /* Ignore malformed metadata URLs. */ }
+      } catch { /* Ignore malformed JSON-LD. */ }
     }
     return null;
   } catch (error: any) {
@@ -728,18 +791,40 @@ app.post("/api/imported-products", async (req, res) => {
   try {
     let imageFound = 0;
     let imageNotFound = 0;
-    // Keep network usage modest on Render Free. Imports are still saved when
-    // Shopee does not expose public Open Graph image metadata.
+
+    // Load existing rows first so a re-import never clears a saved image or
+    // Affiliate URL when the new CSV leaves those optional columns blank.
+    const productUrls = cleaned.map((product: any) => product.product_url);
+    const existingFilter = encodeURIComponent(`(${productUrls.join(",")})`);
+    const existingRows = await supabaseRequest(
+      `products?select=id,name,price,original_price,image_url,product_url,affiliate_url,category,source&product_url=in.${existingFilter}`,
+    );
+    const existingByUrl = new Map<string, any>(
+      (Array.isArray(existingRows) ? existingRows : []).map((row: any) => [row.product_url, row] as [string, any]),
+    );
+
+    // Keep network usage modest and avoid looking up images already present.
     for (let index = 0; index < cleaned.length; index += 4) {
       const batch = cleaned.slice(index, index + 4);
       await Promise.all(batch.map(async (product: any) => {
-        if (product.image_url) return;
-        const imageUrl = await extractShopeeImage(product.product_url);
-        if (imageUrl) {
-          product.image_url = imageUrl;
-          imageFound += 1;
-        } else {
-          imageNotFound += 1;
+        const existing = existingByUrl.get(product.product_url);
+        if (!product.image_url && existing?.image_url) {
+          product.image_url = existing.image_url;
+        }
+        if (!product.affiliate_url && existing?.affiliate_url) {
+          product.affiliate_url = existing.affiliate_url;
+        }
+        if (product.original_price == null && existing?.original_price != null) {
+          product.original_price = existing.original_price;
+        }
+        if (!product.image_url) {
+          const imageUrl = await extractShopeeImage(product.product_url);
+          if (imageUrl) {
+            product.image_url = imageUrl;
+            imageFound += 1;
+          } else {
+            imageNotFound += 1;
+          }
         }
       }));
     }
