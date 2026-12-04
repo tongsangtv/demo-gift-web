@@ -34,7 +34,7 @@ Affiliate tracking link:
 - `affiliate_url` (required when `product_url` is blank; otherwise recommended)
   — the Affiliate link created in Shopee Affiliate. The “Mua trên Shopee” button
   uses this exact URL. Keep it unchanged so its tracking parameters are retained.
-- `product_name` and `price` (required) — product title and current VND price.
+- `product_name` and `price` (required) — product title and current VND price. Shopee shorthand values such as `10,0k`, `100k+`, and `1,5tr` are converted to VND (10,000; 100,000; and 1,500,000). For a displayed range, the first/starting price is used. Full values such as `1.500.000đ` remain unchanged.
 - `image_url` (optional) — if supplied, this image is used instead of attempting
   metadata lookup. Leave it blank to let the server try.
 - `original_price` and `category` are optional.

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { parseShopeePrice } from '../utils/priceParser';
 import { Download, FileSpreadsheet, Upload, CheckCircle2, AlertCircle } from 'lucide-react';
 
 type ImportedProduct = {
@@ -59,11 +60,6 @@ function getValue(row: string[], indexes: Record<string, number>, key: string) {
   return index === undefined ? '' : (row[index] || '').trim();
 }
 
-function parsePrice(value: string): number {
-  const cleaned = value.replace(/[^\d]/g, '');
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? Math.round(parsed) : NaN;
-}
 
 function inferCategory(raw: string): string {
   const value = raw.toLowerCase();
@@ -114,7 +110,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
       }
       const products: ImportedProduct[] = rows.slice(1).map((row, index) => {
         const title = getValue(row, indexes, 'title');
-        const price = parsePrice(getValue(row, indexes, 'price'));
+        const price = parseShopeePrice(getValue(row, indexes, 'price'));
         const productUrl = getValue(row, indexes, 'productUrl');
         const affiliateUrl = getValue(row, indexes, 'affiliateUrl');
         const originalRaw = getValue(row, indexes, 'originalPrice');
@@ -122,7 +118,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         return {
           id: `shopee-csv-${index}-${btoa(unescape(encodeURIComponent(productUrl || affiliateUrl))).replace(/[^a-z0-9]/gi, '').slice(0, 18)}`,
           title, price,
-          originalPrice: originalRaw ? parsePrice(originalRaw) : undefined,
+          originalPrice: originalRaw ? parseShopeePrice(originalRaw) : undefined,
           image: getValue(row, indexes, 'image'),
           productUrl,
           affiliateUrl,
@@ -177,7 +173,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         <input type="file" accept=".csv,text/csv" className="sr-only" disabled={busy} onChange={(event) => { importFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
       </label>
       {message && <div className={`flex items-start gap-2 text-sm ${error ? 'text-rose-700' : 'text-emerald-700'}`}>{error ? <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" /> : <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />}<span>{message}</span></div>}
-      <p className="text-[11px] text-stone-400">Nhập mã quản trị trước khi tải lên. Cột bắt buộc: product_name, price và một trong hai cột product_url/affiliate_url. Có thể chỉ cung cấp affiliate_url; hệ thống sẽ thử phân giải link để tìm sản phẩm. Giữ nguyên affiliate_url để dùng cho nút mua hàng; image_url có thể để trống để máy chủ thử lấy ảnh. Hỗ trợ thêm original_price và category.</p>
+      <p className="text-[11px] text-stone-400">Nhập mã quản trị trước khi tải lên. Cột bắt buộc: product_name, price và một trong hai cột product_url/affiliate_url. Có thể chỉ cung cấp affiliate_url; hệ thống sẽ thử phân giải link để tìm sản phẩm. Giữ nguyên affiliate_url để dùng cho nút mua hàng; image_url có thể để trống để máy chủ thử lấy ảnh. Giá dạng 10,0k hoặc 1,5tr được tự đổi thành VND; nếu là khoảng giá, hệ thống lấy mức đầu tiên. Hỗ trợ thêm original_price và category.</p>
     </section>
   );
 };
