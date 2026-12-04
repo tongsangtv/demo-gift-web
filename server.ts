@@ -1,5 +1,5 @@
 import express from "express";
-import { extractShopeeImageIdsFromMarkup } from "./server/shopeeImageParser.js";
+import { extractShopeeImageIdsFromMarkup, getShopeePageTitle, isShopeeGenericLandingPage } from "./server/shopeeImageParser.js";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -994,8 +994,8 @@ function extractShopeeImageFromHtml(html: string, pageUrl: string): string | nul
 
 /**
  * Fetch a Shopee product page through ZenRows. It is an optional paid service:
- * configure ZENROWS_API_KEY on the server only. JS rendering + a premium proxy
- * are enabled because Shopee may block ordinary datacenter requests.
+ * configure ZENROWS_API_KEY on the server only. Adaptive Stealth lets ZenRows
+ * choose when JavaScript rendering and premium proxies are needed.
  */
 async function extractShopeeImageWithZenRows(productUrl: string): Promise<string | null> {
   const apiKey = process.env.ZENROWS_API_KEY?.trim();
@@ -1007,11 +1007,15 @@ async function extractShopeeImageWithZenRows(productUrl: string): Promise<string
   const endpoint = new URL("https://api.zenrows.com/v1/");
   endpoint.searchParams.set("apikey", apiKey);
   endpoint.searchParams.set("url", productUrl);
-  endpoint.searchParams.set("js_render", "true");
-  endpoint.searchParams.set("premium_proxy", "true");
-  // Ask for a Vietnam exit IP to receive the localized Shopee product page.
+  // Adaptive Stealth is the current Fetch API mode. Do not combine it with
+  // js_render/premium_proxy: ZenRows manages those escalations automatically.
+  endpoint.searchParams.set("mode", "auto");
+  // Ask for the target site's actual HTTP status instead of ZenRows' wrapper status.
+  endpoint.searchParams.set("original_status", "true");
+  // Preserve a Vietnam locale while allowing Adaptive Stealth to choose proxy/rendering.
   endpoint.searchParams.set("proxy_country", process.env.ZENROWS_PROXY_COUNTRY?.trim() || "vn");
-  endpoint.searchParams.set("wait", process.env.ZENROWS_WAIT_MS?.trim() || "2500");
+  // Enable the Referer header below; ZenRows keeps browser fingerprint headers managed.
+  endpoint.searchParams.set("custom_headers", "true");
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 55000);
@@ -1021,24 +1025,33 @@ async function extractShopeeImageWithZenRows(productUrl: string): Promise<string
       redirect: "error",
       signal: controller.signal,
       headers: {
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        Referer: "https://shopee.vn/",
         "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
       },
     });
     if (!response.ok) {
-      console.warn(`Shopee scraping provider returned HTTP ${response.status}`);
+      console.warn(`Shopee scraping provider returned HTTP ${response.status} with original_status=true (target status)`);
       await response.body?.cancel().catch(() => undefined);
       return null;
     }
 
     const html = (await response.text()).slice(0, 8_000_000);
+    const title = getShopeePageTitle(html).slice(0, 140) || "(missing)";
+    const upstreamStatus = response.status;
+
+    // A generic storefront/landing page may still contain dozens of image IDs.
+    // Reject it before parsing so we never save a banner or unrelated product image.
+    if (isShopeeGenericLandingPage(html)) {
+      console.warn(`Shopee scraping provider returned a generic landing page instead of the product page (upstreamStatus=${upstreamStatus}, length=${html.length}, title=${title})`);
+      return null;
+    }
+
     const image = extractShopeeImageFromHtml(html, productUrl);
     if (!image) {
       const imageMarkers = (html.match(/image_id|image_hash|image_url|susercontent|og:image/gi) || []).length;
       const imageIdCandidates = extractShopeeImageIdsFromMarkup(html).length;
       const scriptCount = (html.match(/<script\b/gi) || []).length;
-      const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, " ").slice(0, 100) || "(missing)";
-      console.warn(`Shopee scraping provider returned HTML without a recognized product image (length=${html.length}, scripts=${scriptCount}, imageMarkers=${imageMarkers}, imageIdCandidates=${imageIdCandidates}, title=${title})`);
+      console.warn(`Shopee scraping provider returned product-like HTML without a recognized image (upstreamStatus=${upstreamStatus}, length=${html.length}, scripts=${scriptCount}, imageMarkers=${imageMarkers}, imageIdCandidates=${imageIdCandidates}, title=${title})`);
       return null;
     }
     console.info("Shopee product image found through external scraping provider");

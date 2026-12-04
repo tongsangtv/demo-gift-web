@@ -1,5 +1,33 @@
 const IMAGE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{7,159}$/i;
 
+/** Read the document title without needing a DOM parser. */
+export function getShopeePageTitle(html) {
+  if (typeof html !== "string" || !html) return "";
+  const match = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  return String(match?.[1] || "")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Shopee sometimes serves its generic storefront/landing page for a product URL.
+ * Those pages contain many unrelated image IDs, so never treat them as PDP data.
+ */
+export function isShopeeGenericLandingPage(html) {
+  const title = getShopeePageTitle(html).toLocaleLowerCase("vi-VN");
+  if (!title) return false;
+  return (
+    /^shopee\s+việt\s+nam\s*\|\s*mua\s+và\s+bán\s+trên\s+ứng\s+dụng\s+di\s+động\s+hoặc\s+website$/i.test(title) ||
+    /^shopee\s+việt\s+nam\s*\|\s*mua\s+và\s+bán\b/i.test(title) ||
+    /^shopee\s*[-|]\s*(?:mua sắm|mua và bán)\b/i.test(title)
+  );
+}
+
 /**
  * Extract Shopee image hashes from raw HTML/script text without evaluating page JS.
  * Shopee's embedded page state can be valid JSON, JS object literals, or JSON

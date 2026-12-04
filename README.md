@@ -40,8 +40,8 @@ Affiliate tracking link:
 - `original_price` and `category` are optional.
 
 The image lookup uses three best-effort steps: Shopee's undocumented item-detail
-endpoint, direct public product-page HTML, then (when configured) ZenRows with
-JavaScript rendering and a premium proxy. The external provider is only called
+endpoint, direct public product-page HTML, then (when configured) ZenRows Fetch
+with Adaptive Stealth Mode and a Vietnam proxy preference. The external provider is only called
 when the first two methods do not find an image. Shopee may still block a request,
 return a challenge, or omit image metadata; in that case the product is imported
 and an existing saved image is retained. When re-importing a product, an existing
@@ -67,12 +67,10 @@ already present. Then set these Render Environment variables:
   it in frontend code or commit it to GitHub.
 - `PRODUCT_IMPORT_TOKEN` — A long random secret used by the CSV import form.
 - `ZENROWS_API_KEY` — Optional API key from ZenRows; the server uses it only on
-  the backend to render the Shopee product page with JavaScript and a premium
-  proxy. Keep it in Render Environment Variables, never in frontend code or GitHub.
-- `ZENROWS_PROXY_COUNTRY` — Optional two-letter country code for the proxy; defaults
-  to `vn`.
-- `ZENROWS_WAIT_MS` — Optional wait after the browser-rendered product page loads;
-  defaults to `2500` milliseconds.
+  the backend. Keep it in Render Environment Variables, never in frontend code or GitHub.
+- `ZENROWS_PROXY_COUNTRY` — Optional two-letter country preference for Adaptive
+  Stealth Mode; defaults to `vn`. ZenRows chooses whether premium proxy/rendering
+  is needed for the request.
 
 The Express server reads and writes the `products` table through Supabase REST.
 `product_url` is unique, so re-importing the same product page updates its row.
@@ -86,9 +84,11 @@ The importer tries the direct `/api/v4/item/get` endpoint first, then checks the
 direct product-page HTML, and finally requests the rendered product page through
 ZenRows. The HTML parser checks Open Graph metadata, JSON-LD, serialized application
 state, raw JavaScript/escaped page-state fields (`image_id` and `image_hash`), legacy
-`images` arrays, and Shopee CDN URLs. It does not send the Shopee JSON API request
+`images` arrays, and Shopee CDN URLs. ZenRows is called using `mode=auto`,
+`original_status=true`, and a Shopee homepage Referer. Generic Shopee storefront
+pages are rejected before image parsing because their image IDs are not product-specific. It does not send the Shopee JSON API request
 through ZenRows because that route returned HTTP 400 in the observed deployment. Render logs identify which stage
 failed and include safe response diagnostics, not the ZenRows API key. If all methods
 fail, an existing `image_url` is retained and a new blank image remains blank.
-Premium proxy and JavaScript rendering use additional ZenRows credits; check the
-provider's current pricing before importing large CSV files.
+Adaptive Stealth automatically selects the required scraping configuration. Check
+ZenRows' current credit usage before importing large CSV files.

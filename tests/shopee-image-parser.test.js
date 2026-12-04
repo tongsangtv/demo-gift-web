@@ -31,3 +31,17 @@ test("does not accept arbitrary URLs or too-short tokens as image IDs", () => {
   const html = `<script>{ image_id: "short", image_id: "https://example.com/a.jpg" }</script>`;
   assert.deepEqual(extractShopeeImageIdsFromMarkup(html), []);
 });
+
+
+test("recognizes Shopee generic storefront page title and rejects it before image parsing", async () => {
+  const { isShopeeGenericLandingPage, getShopeePageTitle } = await import("../server/shopeeImageParser.js");
+  const html = `<html><head><title>Shopee Việt Nam | Mua và Bán Trên Ứng Dụng Di Động Hoặc Website</title></head><body><script>const state={image_id:"unrelated-banner-id"}</script></body></html>`;
+  assert.equal(getShopeePageTitle(html), "Shopee Việt Nam | Mua và Bán Trên Ứng Dụng Di Động Hoặc Website");
+  assert.equal(isShopeeGenericLandingPage(html), true);
+});
+
+test("does not classify a real product title as a generic Shopee landing page", async () => {
+  const { isShopeeGenericLandingPage } = await import("../server/shopeeImageParser.js");
+  const html = `<html><head><title>Dép bánh mì vân nhám nam nữ, dép nữ đi trong nhà - Shopee</title></head></html>`;
+  assert.equal(isShopeeGenericLandingPage(html), false);
+});
