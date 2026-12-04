@@ -1,5 +1,5 @@
 import express from "express";
-import { extractShopeeImageIdsFromMarkup, getShopeePageTitle, isShopeeGenericLandingPage } from "./server/shopeeImageParser.js";
+import { extractShopeeImageIdsFromMarkup, getShopeePageTitle, isShopeeGenericLandingPage, isShopeeVerificationPage, toShopeeCdnImageUrl } from "./server/shopeeImageParser.js";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -717,22 +717,6 @@ function collectShopeeImageValues(
   }
 }
 
-function toShopeeCdnImage(value: string): string | null {
-  const candidate = value.trim();
-  if (!candidate) return null;
-  if (/^https:\/\//i.test(candidate)) {
-    return isAllowedShopeeImage(candidate, "https://shopee.vn/");
-  }
-  if (candidate.startsWith("//")) {
-    return isAllowedShopeeImage(`https:${candidate}`, "https://shopee.vn/");
-  }
-  const relativeFile = candidate.match(/^\/file\/([a-z0-9_-]{8,160})$/i);
-  if (relativeFile) return `https://down-vn.img.susercontent.com/file/${relativeFile[1]}`;
-  // Image IDs are opaque CDN path segments. Reject slashes, query strings,
-  // whitespace and other characters rather than constructing an unsafe URL.
-  if (!/^[a-z0-9_-]{8,160}$/i.test(candidate)) return null;
-  return `https://down-vn.img.susercontent.com/file/${candidate}`;
-}
 
 async function extractShopeeImageFromApi(
   shopId: string,
@@ -778,7 +762,7 @@ async function extractShopeeImageFromApi(
     const values: string[] = [];
     collectShopeeImageValues(data, values);
     for (const value of values) {
-      const image = toShopeeCdnImage(value);
+      const image = toShopeeCdnImageUrl(value);
       if (image) {
         console.info(`Shopee image found through item API for ${shopId}/${itemId}`);
         return image;
@@ -928,9 +912,9 @@ function extractEmbeddedJsonPayloads(html: string): any[] {
 
 function extractShopeeImageFromHtml(html: string, pageUrl: string): string | null {
   if (!html) return null;
-  if (/captcha|verify\s+you\s+are\s+human|robot\s+check/i.test(html.slice(0, 150000))) {
-    return null;
-  }
+  // Only reject visible verification/block pages. Shopee's regular product JS
+  // can contain captcha library code; searching raw HTML caused false negatives.
+  if (isShopeeVerificationPage(html)) return null;
 
   const metadataKeys = ["og:image", "og:image:secure_url", "twitter:image", "twitter:image:src", "image"];
   for (const key of metadataKeys) {
@@ -972,7 +956,7 @@ function extractShopeeImageFromHtml(html: string, pageUrl: string): string | nul
     const values: string[] = [];
     collectShopeeImageValues(payload, values);
     for (const value of values) {
-      const image = toShopeeCdnImage(value);
+      const image = toShopeeCdnImageUrl(value);
       if (image) return image;
     }
   }
@@ -980,7 +964,7 @@ function extractShopeeImageFromHtml(html: string, pageUrl: string): string | nul
   // Raw script scanning covers Shopee's JS object literals and escaped state blobs
   // that are not valid standalone JSON and therefore cannot be handled by JSON.parse.
   for (const imageId of extractShopeeImageIdsFromMarkup(html)) {
-    const image = toShopeeCdnImage(imageId);
+    const image = toShopeeCdnImageUrl(imageId);
     if (image) return image;
   }
 
@@ -1038,6 +1022,13 @@ async function extractShopeeImageWithZenRows(productUrl: string): Promise<string
     const html = (await response.text()).slice(0, 8_000_000);
     const title = getShopeePageTitle(html).slice(0, 140) || "(missing)";
     const upstreamStatus = response.status;
+
+    // A visible anti-bot challenge is not product content. Reject it explicitly,
+    // but do not use raw-script keyword matches (normal Shopee bundles mention captcha).
+    if (isShopeeVerificationPage(html)) {
+      console.warn(`Shopee scraping provider returned a visible verification page (upstreamStatus=${upstreamStatus}, length=${html.length}, title=${title})`);
+      return null;
+    }
 
     // A generic storefront/landing page may still contain dozens of image IDs.
     // Reject it before parsing so we never save a banner or unrelated product image.

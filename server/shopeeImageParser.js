@@ -29,6 +29,65 @@ export function isShopeeGenericLandingPage(html) {
 }
 
 /**
+ * Detect an actual human-verification/block page using its visible content.
+ * Do not scan raw scripts for the word "captcha": Shopee's normal product SPA
+ * bundles can contain captcha-related code even when the product is accessible.
+ */
+export function isShopeeVerificationPage(html) {
+  if (typeof html !== "string" || !html) return false;
+
+  const title = getShopeePageTitle(html).toLocaleLowerCase("vi-VN");
+  const blockedTitle = /(?:access denied|request blocked|security verification|verification required|security check|captcha challenge|truy c\u1eadp b\u1ecb t\u1eeb ch\u1ed1i|x\u00e1c minh b\u1ea3o m\u1eadt)/i;
+  if (blockedTitle.test(title)) return true;
+
+  // Script/style text is deliberately excluded to avoid false positives from
+  // bundled libraries that mention captcha or anti-bot functionality.
+  const visibleText = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/\s+/g, " ")
+    .slice(0, 30000)
+    .toLocaleLowerCase("vi-VN");
+
+  const blockedText = /(?:verify you are human|verify that you are human|are you a robot|complete the security check|security verification required|unusual traffic detected|your request has been blocked|please solve the captcha|x\u00e1c minh b\u1ea1n kh\u00f4ng ph\u1ea3i robot|vui l\u00f2ng x\u00e1c minh|truy c\u1eadp b\u1ecb t\u1eeb ch\u1ed1i)/i;
+  return blockedText.test(visibleText);
+}
+
+/** Convert a Shopee image hash to the public Vietnam CDN URL. */
+export function toShopeeCdnImageUrl(value) {
+  const candidate = String(value ?? "").trim();
+  if (!candidate) return null;
+
+  const isAllowedImageHost = (hostname) => {
+    const host = hostname.toLowerCase();
+    return host === "susercontent.com" || host.endsWith(".susercontent.com") ||
+      host === "shopee.vn" || host.endsWith(".shopee.vn");
+  };
+
+  if (/^https:\/\//i.test(candidate) || candidate.startsWith("//")) {
+    try {
+      const url = new URL(candidate.startsWith("//") ? `https:${candidate}` : candidate);
+      if (url.protocol !== "https:" || !isAllowedImageHost(url.hostname)) return null;
+      return url.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  const relativeFile = candidate.match(/^\/file\/([a-z0-9_-]{8,160})$/i);
+  if (relativeFile) return `https://down-vn.img.susercontent.com/file/${relativeFile[1]}`;
+  if (!/^[a-z0-9_-]{8,160}$/i.test(candidate)) return null;
+  return `https://down-vn.img.susercontent.com/file/${candidate}`;
+}
+
+/**
  * Extract Shopee image hashes from raw HTML/script text without evaluating page JS.
  * Shopee's embedded page state can be valid JSON, JS object literals, or JSON
  * escaped inside another string, so the structured JSON walker alone is not enough.

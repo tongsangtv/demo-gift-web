@@ -86,7 +86,7 @@ ZenRows. The HTML parser checks Open Graph metadata, JSON-LD, serialized applica
 state, raw JavaScript/escaped page-state fields (`image_id` and `image_hash`), legacy
 `images` arrays, and Shopee CDN URLs. ZenRows is called using `mode=auto`,
 `original_status=true`, and a Shopee homepage Referer. Generic Shopee storefront
-pages are rejected before image parsing because their image IDs are not product-specific. It does not send the Shopee JSON API request
+pages and visible verification interstitials are rejected before image parsing. The verification check ignores script-only mentions of captcha: a normal product page can load anti-bot libraries while still containing valid product data. This avoids a false-negative present in earlier builds, where a broad `captcha` keyword search stopped parsing even when the page contained product image IDs. It does not send the Shopee JSON API request
 through ZenRows because that route returned HTTP 400 in the observed deployment. Render logs identify which stage
 failed and include safe response diagnostics, not the ZenRows API key. If all methods
 fail, an existing `image_url` is retained and a new blank image remains blank.
