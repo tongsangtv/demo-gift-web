@@ -4,7 +4,6 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
-import { GIFTS_DATABASE } from "./src/data/gifts";
 import { GiftItem, RelationshipCategory } from "./src/types/gift";
 
 dotenv.config();
@@ -120,155 +119,53 @@ function generateFallbackCards(
   ];
 }
 
-// Fallback generator for Gift Recommendations
-function generateLegacyFallbackGifts(
-  recipientType: string,
-  relationshipDetail: string,
-  hobbies: any,
-  budgetVND: string,
-  occasion: string,
-  specialNotes: string,
-) {
-  const budgetNum = Number(budgetVND) || 800000;
-  const hobStr = Array.isArray(hobbies)
-    ? hobbies.join(", ")
-    : hobbies || "thư giãn, trải nghiệm";
-  const occ = occasion || "Kỷ niệm đặc biệt";
-
-  const formatPrice = (p: number) =>
-    new Intl.NumberFormat("vi-VN").format(p) + "đ";
-
-  if (recipientType === "lover") {
-    return {
-      recommendations: [
-        {
-          title:
-            "Hộp Quà Ký Ức Đôi: Vòng Tay Khắc Tọa Độ & Nến Thơm Sáp Đậu Nành",
-          category: "Thời trang & Thư giãn",
-          estimatedPrice: formatPrice(Math.round(budgetNum * 0.9)),
-          whyItFits: `Rất phù hợp cho người yêu nhân dịp ${occ}: Chiếc vòng tay khắc tọa độ ngày kỷ niệm tạo sự kết nối bí mật giữa hai người, kết hợp hương nến thơm gỗ ấm giúp kích hoạt cảm giác thư thái và hoài niệm mỗi khi ở cạnh nhau.`,
-          presentationIdea:
-            "Giấu chiếc vòng tay bên dưới lớp hoa khô trong hộp quà, kèm thiệp viết tay kể lại ngày đầu hai bạn gặp nhau.",
-          actionTip:
-            "Đặt làm tại các tiệm bạc thiết kế khắc laser riêng, nến thơm tự nhiên thủ công có thời gian chuẩn bị 2-3 ngày.",
-        },
-        {
-          title:
-            "Vé Trải Nghiệm Workshop Nặn Gốm / Làm Nước Hoa Signature 2 Người",
-          category: "Trải nghiệm & Hẹn hò",
-          estimatedPrice: formatPrice(Math.round(budgetNum * 1.05)),
-          whyItFits: `Đáp ứng hoàn hảo sở thích (${hobStr}) và tạo ra kỷ niệm chung vô giá. Theo tâm lý học, những buổi hẹn hò cùng làm một điều mới lạ tạo ra lượng dopamine kết nối cao gấp 3 lần tặng vật phẩm thông thường.`,
-          presentationIdea:
-            "In voucher thành một chiếc vé máy bay/vé xem phim giả lập để trong cuốn sách người ấy yêu thích.",
-          actionTip:
-            "Đặt lịch trước 3 ngày tại các xưởng gốm hoặc studio nước hoa nghệ nhân tại Hà Nội/TP.HCM.",
-        },
-        {
-          title: "Album Ảnh Scrapbook Bìa Da Khung Gỗ 365 Ngày & Bút Nhũ Vàng",
-          category: "Handmade & Kỷ niệm",
-          estimatedPrice: formatPrice(Math.round(budgetNum * 0.6)),
-          whyItFits: `Chạm thẳng vào trái tim người nhận với chi tiết (${specialNotes || "chặng đường bên nhau"}). Món quà thể hiện thời gian và tâm sức bạn đầu tư chứ không đơn thuần là chi tiêu tiền bạc.`,
-          presentationTip:
-            'Chừa sẵn 5 trang cuối cùng còn trống và dán giấy nhớ: "Dành cho những chuyến đi tiếp theo của chúng mình".',
-          actionTip:
-            "In ảnh polaroid chất lượng cao và mua set sổ kraft thủ công kèm phụ kiện trang trí.",
-        },
-      ],
-      consultantAdvice: `Khi tặng quà cho người yêu nhân dịp ${occ}, hãy chọn không gian riêng tư, ấm cúng và trao quà bằng ánh mắt chân thành. Quan trọng nhất là lời nhắn gửi đi kèm sẽ quyết định 80% cảm xúc của người nhận.`,
-    };
-  }
-
-  if (recipientType === "bestfriend") {
-    return {
-      recommendations: [
-        {
-          title: "Hộp Quà Tri Kỷ: Đèn Ngủ Mặt Trăng Cảm Ứng & Hũ Trà Thảo Mộc",
-          category: "Chăm sóc bản thân & Thư giãn",
-          estimatedPrice: formatPrice(Math.round(budgetNum * 0.8)),
-          whyItFits: `Thể hiện sự chăm sóc sức khỏe tinh thần cho bạn thân, đúng gu (${hobStr}). Vừa là vật dụng decor xinh xắn vừa nhắc nhở bạn thân ngủ sớm và thư giãn sau giờ làm căng thẳng.`,
-          presentationIdea:
-            "Kẹp vào nắp hộp 3 tấm ảnh dìm hàng đáng yêu nhất từ những chuyến đi chung.",
-          actionTip:
-            "Dễ dàng đặt mua tại các tiệm decor tối giản hoặc cửa hàng thảo mộc an thần.",
-        },
-        {
-          title: 'Boardgame Hội Bạn "Tâm Sự Đêm Khuya" & Gói Snack Khổng Lồ',
-          category: "Sách & Boardgame",
-          estimatedPrice: formatPrice(Math.round(budgetNum * 0.5)),
-          whyItFits: `Món quà hoàn hảo để kích hoạt những tràng cười sảng khoái và khui ra những bí mật lầy lội trong những buổi ngủ lang qua đêm (sleepover).`,
-          presentationIdea:
-            "Mang theo trong buổi tụ tập cuối tuần và mở hộp quà ngay giữa bữa tiệc.",
-          actionTip:
-            "Các bộ bài phiên bản Việt hóa giới trẻ trên Shopee Mall chính hãng.",
-        },
-        {
-          title: "Bình Giữ Nhiệt Thép 316 Khắc Tên Riêng & Voucher Workshop",
-          category: "Tiện ích & Thể thao",
-          estimatedPrice: formatPrice(Math.round(budgetNum * 0.95)),
-          whyItFits: `Độ thực tế cao, đồng hành cùng bạn thân mỗi ngày tại văn phòng hoặc phòng tập, nhắc nhở uống đủ nước và giữ gìn sức khỏe.`,
-          presentationIdea:
-            "Pha sẵn một bình trà đào mát lạnh vào bên trong trước khi đưa cho bạn thân.",
-          actionTip:
-            "Chọn dòng bình Lock&Lock hoặc Stanley có dịch vụ khắc tên laser.",
-        },
-      ],
-      consultantAdvice:
-        "Với bạn thân, sự tự nhiên và thấu hiểu là chìa khóa. Hãy gửi kèm một tấm thiệp với giọng văn dí dỏm trêu đùa nhưng vẫn ấm áp tình bạn.",
-    };
-  }
-
-  // Family / Coworker generic
-  return {
-    recommendations: [
-      {
-        title: "Hộp Trà Dưỡng Sinh Thảo Mộc Thượng Hạng & Cốc Gốm Nghệ Nhân",
-        category: "Sức khỏe & Bình an",
-        estimatedPrice: formatPrice(Math.round(budgetNum * 0.9)),
-        whyItFits: `Món quà hiếu kính và trang nhã, thể hiện sự quan tâm chu đáo đến sức khỏe và giấc ngủ ngon mỗi tối, phù hợp với dịp ${occ}.`,
-        presentationIdea:
-          "Tự tay đun ấm nước sôi và mời chén trà nóng đầu tiên khi trao hộp quà.",
-        actionTip:
-          "Chọn trà hoa cúc hoàng gia, táo đỏ kỷ tử tại các tiệm thảo mộc hữu cơ uy tín.",
-      },
-      {
-        title: "Máy Massage Cổ Vai Gáy Chườm Nóng Công Thái Học",
-        category: "Chăm sóc sức khỏe",
-        estimatedPrice: formatPrice(Math.round(budgetNum * 1.1)),
-        whyItFits: `Vô cùng thiết thực, xoa dịu các cơn đau mỏi xương khớp hay mỏi vai gáy sau một ngày làm việc mệt mỏi.`,
-        presentationIdea:
-          "Bóc hộp và hướng dẫn người nhận cách bấm nút dùng thử ngay tại chỗ.",
-        actionTip:
-          "Các dòng máy Philips, Breo hoặc Jeeback bảo hành chính hãng 12 tháng.",
-      },
-      {
-        title: "Sổ Bìa Da Khóa Đồng Doanh Nhân & Bút Ký Khắc Laser Tên",
-        category: "Công sở & Phong cách",
-        estimatedPrice: formatPrice(Math.round(budgetNum * 0.7)),
-        whyItFits: `Lịch thiệp, trang nhã, nâng tầm phong thái làm việc và ghi chép kế hoạch trong công việc hàng ngày.`,
-        presentationIdea:
-          "Kẹp tấm thiệp chúc mừng thành công và may mắn vào trang bìa đầu tiên.",
-        actionTip:
-          "Đặt xưởng da thủ công dập tên hoặc khắc laser chữ lồng kim loại.",
-      },
-    ],
-    consultantAdvice: `Hãy chuẩn bị hộp quà thật chỉn chu, thắt nơ trang nhã và trao bằng hai tay cùng lời chúc bình an, sức khỏe.`,
+async function getAffordableGifts(budget: number): Promise<GiftItem[]> {
+  const rows = await supabaseRequest(
+    `products?select=id,name,price,original_price,image_url,product_url,affiliate_url,category,source&price=lte.${encodeURIComponent(String(budget))}&order=price.asc`,
+  );
+  const categoryMap: Record<string, GiftItem['category']> = {
+    'Thời trang & Trang sức': 'fashion',
+    'Nghệ thuật & Handmade': 'art_diy',
+    'Trải nghiệm & Hẹn hò': 'experience',
+    'Chăm sóc bản thân & Thư giãn': 'wellness',
+    'Công nghệ & Tiện ích': 'tech',
+    'Ẩm thực & Cà phê': 'gourmet',
+    'Sách & Boardgame': 'books_chill',
+    'Thể thao & Hoạt động': 'sports',
   };
-}
-
-function getAffordableGifts(recipientType: string, budget: number): GiftItem[] {
-  const targetPrice = budget * 0.8;
-  return GIFTS_DATABASE.filter((gift) => gift.price <= budget).sort((a, b) => {
-    const aMatchesRecipient = a.relationships.some(
-      (relationship) => relationship === recipientType,
-    );
-    const bMatchesRecipient = b.relationships.some(
-      (relationship) => relationship === recipientType,
-    );
-    return (
-      Number(bMatchesRecipient) - Number(aMatchesRecipient) ||
-      Math.abs(targetPrice - a.price) - Math.abs(targetPrice - b.price)
-    );
+  const allRelationships: RelationshipCategory[] = ['all', 'lover', 'bestfriend', 'family', 'coworker'];
+  const gifts: GiftItem[] = (Array.isArray(rows) ? rows : []).map((row: any) => {
+    const categoryName = String(row.category || 'Quà tặng khác');
+    return {
+      id: String(row.id),
+      title: String(row.name || ''),
+      relationships: allRelationships,
+      relationshipFit: {},
+      personalities: ['practical'],
+      subRecipients: [],
+      category: categoryMap[categoryName] || 'art_diy',
+      categoryName,
+      occasions: ['birthday', 'just_because'],
+      price: Number(row.price) || 0,
+      originalPrice: row.original_price == null ? undefined : Number(row.original_price),
+      image: String(row.image_url || ''),
+      badge: 'Shopee',
+      rating: 0,
+      reviewsCount: 0,
+      shortDesc: 'Sản phẩm được nhập từ danh sách Shopee Affiliate.',
+      whyItFits: `Sản phẩm trong kho Shopee có giá phù hợp với ngân sách.`,
+      presentationTip: 'Chuẩn bị hộp quà và thiệp viết tay phù hợp với người nhận.',
+      shoppingAdvice: 'Kiểm tra giá, phí vận chuyển, đánh giá và chính sách của người bán trên Shopee trước khi đặt hàng.',
+      tags: ['shopee', 'quà tặng'],
+      productUrl: String(row.product_url || ''),
+      affiliateUrl: String(row.affiliate_url || row.product_url || ''),
+      source: 'shopee',
+    } as GiftItem;
   });
+  const targetPrice = budget * 0.8;
+  return gifts
+    .filter((gift) => gift.price <= budget)
+    .sort((a, b) => Math.abs(targetPrice - a.price) - Math.abs(targetPrice - b.price));
 }
 
 function generateFallbackGifts(
@@ -309,11 +206,19 @@ app.post("/api/gemini/suggest", async (req, res) => {
       .json({ error: "Vui lòng nhập ngân sách hợp lệ lớn hơn 0." });
   }
 
-  const affordableGifts = getAffordableGifts(recipientType, budget);
+  let affordableGifts: GiftItem[];
+  try {
+    affordableGifts = await getAffordableGifts(budget);
+  } catch (error: any) {
+    console.error("Could not load imported products for AI recommendations:", error);
+    return res.status(503).json({
+      error: error?.message || "Không thể tải sản phẩm đã nhập từ Supabase.",
+    });
+  }
   if (affordableGifts.length === 0) {
     return res.json({
       error:
-        "Danh mục hiện chưa có món quà nào trong mức ngân sách này. Hãy thử tăng ngân sách.",
+        "Kho Shopee chưa có sản phẩm nào trong mức ngân sách này. Hãy nhập thêm sản phẩm hoặc thử tăng ngân sách.",
     });
   }
 
@@ -565,7 +470,7 @@ function toClientProduct(row: any) {
     price: Number(row.price) || 0,
     originalPrice:
       row.original_price == null ? undefined : Number(row.original_price),
-    image: row.image_url || "/images/gift_greeting_card.jpg",
+    image: row.image_url || "",
     productUrl: row.product_url,
     affiliateUrl: row.affiliate_url || row.product_url,
     categoryName: row.category || "Quà tặng khác",

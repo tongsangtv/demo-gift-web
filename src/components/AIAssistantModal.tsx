@@ -6,7 +6,7 @@ import {
   GiftItem,
   OccasionType,
 } from '../types/gift';
-import { RELATIONSHIPS, OCCASIONS, GIFTS_DATABASE, formatVND } from '../data/gifts';
+import { RELATIONSHIPS, OCCASIONS, formatVND } from '../data/gifts';
 import {
   X,
   Sparkles,
@@ -46,7 +46,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
   defaultRelationship = 'lover',
   initialGift = null,
   initialOccasion = '',
-  allGifts = GIFTS_DATABASE,
+  allGifts = [],
 }) => {
   const [activeTab, setActiveTab] = useState<'card' | 'gifts'>('card');
 
@@ -57,7 +57,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
   const [cardOccasionCustom, setCardOccasionCustom] = useState(initialOccasion || '');
 
   // Gift Details State in Card Generator
-  const [giftMode, setGiftMode] = useState<'catalog' | 'custom'>(initialGift ? 'catalog' : 'catalog');
+  const [giftMode, setGiftMode] = useState<'catalog' | 'custom'>(initialGift ? 'catalog' : 'custom');
   const [selectedGiftId, setSelectedGiftId] = useState<string>(initialGift?.id || allGifts[0]?.id || '');
   const [customGiftDetails, setCustomGiftDetails] = useState('');
   const [cardMemories, setCardMemories] = useState('Chuyến đi Đà Lạt ngắm mưa và ăn bánh tráng nướng');

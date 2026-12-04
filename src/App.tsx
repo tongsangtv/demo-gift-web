@@ -8,7 +8,6 @@ import {
   AnniversaryEvent,
 } from './types/gift';
 import {
-  GIFTS_DATABASE,
   DEFAULT_COLLECTIONS,
   RELATIONSHIPS,
   PERSONALITY_TRAITS,
@@ -79,9 +78,9 @@ export default function App() {
   const [wishlist, setWishlist] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('tamy_wishlist');
-      return saved ? JSON.parse(saved) : ['gift-1', 'gift-2'];
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return ['gift-1', 'gift-2'];
+      return [];
     }
   });
 
@@ -131,7 +130,7 @@ export default function App() {
 
   useEffect(() => { loadShopeeProducts(); }, []);
 
-  const allGifts = useMemo(() => [...GIFTS_DATABASE, ...shopeeGifts], [shopeeGifts]);
+  const allGifts = useMemo(() => shopeeGifts, [shopeeGifts]);
 
   // Filters state
   const [filter, setFilter] = useState<FilterState>(INITIAL_FILTER);
@@ -479,10 +478,12 @@ export default function App() {
             </div>
             <div>
               <h3 className="font-serif text-lg font-bold text-stone-900">
-                Không tìm thấy món quà phù hợp với bộ lọc hiện tại
+                {allGifts.length === 0 ? 'Kho quà tặng chưa có sản phẩm' : 'Không tìm thấy món quà phù hợp với bộ lọc hiện tại'}
               </h3>
               <p className="text-xs sm:text-sm text-stone-500 mt-1 max-w-md mx-auto">
-                Hãy thử mở rộng khoảng ngân sách, bỏ bớt một vài sở thích hoặc chuyển về xem tất cả các mối quan hệ.
+                {allGifts.length === 0
+                  ? 'Hãy nhập sản phẩm từ file CSV Shopee ở phía trên. Website chỉ hiển thị những sản phẩm đã được lưu trong Supabase.'
+                  : 'Hãy thử mở rộng khoảng ngân sách, bỏ bớt một vài sở thích hoặc chuyển về xem tất cả các mối quan hệ.'}
               </p>
             </div>
             <div className="pt-2 flex items-center justify-center gap-3">

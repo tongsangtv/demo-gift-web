@@ -77,7 +77,6 @@ function inferCategory(raw: string): string {
 function makeTemplate() {
   const csv = [
     'product_name,price,original_price,product_url,affiliate_url,image_url,category',
-    'Gấu bông dễ thương,159000,199000,https://shopee.vn/product/123456/789012,https://s.shopee.vn/your-affiliate-link,,Quà sinh nhật',
   ].join('\n');
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
