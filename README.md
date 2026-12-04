@@ -66,11 +66,14 @@ already present. Then set these Render Environment variables:
 - `SUPABASE_SECRET_KEY` — Secret key from Supabase. Server-side only; never put
   it in frontend code or commit it to GitHub.
 - `PRODUCT_IMPORT_TOKEN` — A long random secret used by the CSV import form.
-- `ZENROWS_API_KEY` — Optional API key from ZenRows; the server uses it only as
-  a fallback to fetch Shopee pages with JavaScript rendering and a premium proxy.
-  Keep it in Render Environment Variables, never in frontend code or GitHub.
+- `ZENROWS_API_KEY` — Optional API key from ZenRows; the server uses it only on
+  the backend to proxy Shopee's item JSON endpoint and, if needed, render the
+  product page with JavaScript and a premium proxy. Keep it in Render Environment
+  Variables, never in frontend code or GitHub.
 - `ZENROWS_PROXY_COUNTRY` — Optional two-letter country code for the proxy; defaults
   to `vn`.
+- `ZENROWS_WAIT_MS` — Optional wait after the browser-rendered product page loads;
+  defaults to `2500` milliseconds.
 
 The Express server reads and writes the `products` table through Supabase REST.
 `product_url` is unique, so re-importing the same product page updates its row.
@@ -80,10 +83,12 @@ A Render Persistent Disk is not required for this database-backed catalog.
 
 ### Shopee image lookup troubleshooting
 
-The importer first checks the public (undocumented) `/api/v4/item/get` endpoint,
-then direct product-page HTML, and finally ZenRows if `ZENROWS_API_KEY` is set.
-Render logs distinguish Shopee API errors, direct HTML failures, missing image
-metadata, and external provider errors. If all methods fail, an existing
-`image_url` is retained and a new blank image remains blank. ZenRows requests with
-JavaScript rendering and premium proxies may consume more credits than a standard
-request; check the provider's current pricing before importing large CSV files.
+The importer tries the direct `/api/v4/item/get` endpoint first. If Shopee blocks
+Render, it retries that JSON endpoint through ZenRows' premium proxy, then checks
+the direct product-page HTML, and finally requests the rendered product page through
+ZenRows. The HTML parser checks Open Graph metadata, JSON-LD, serialized application
+state (including image IDs), and Shopee CDN URLs. Render logs identify which stage
+failed and include safe response diagnostics, not the ZenRows API key. If all methods
+fail, an existing `image_url` is retained and a new blank image remains blank.
+Premium proxy and JavaScript rendering use additional ZenRows credits; check the
+provider's current pricing before importing large CSV files.

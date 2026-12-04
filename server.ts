@@ -710,7 +710,7 @@ function collectShopeeImageValues(
   // Walk wrapper objects such as data.item, but only collect strings once
   // they occur beneath a known image-related field.
   for (const [key, nested] of Object.entries(value)) {
-    const isImageField = /^(image|images|image_id|image_id_list|image_url|image_url_list|cover_image)$/i.test(key);
+    const isImageField = /image/i.test(key) || /^(cover|main_photo)$/i.test(key);
     collectShopeeImageValues(nested, output, depth + 1, insideImageField || isImageField);
     if (output.length >= 100) return;
   }
@@ -722,6 +722,11 @@ function toShopeeCdnImage(value: string): string | null {
   if (/^https:\/\//i.test(candidate)) {
     return isAllowedShopeeImage(candidate, "https://shopee.vn/");
   }
+  if (candidate.startsWith("//")) {
+    return isAllowedShopeeImage(`https:${candidate}`, "https://shopee.vn/");
+  }
+  const relativeFile = candidate.match(/^\/file\/([a-z0-9_-]{8,160})$/i);
+  if (relativeFile) return `https://down-vn.img.susercontent.com/file/${relativeFile[1]}`;
   // Image IDs are opaque CDN path segments. Reject slashes, query strings,
   // whitespace and other characters rather than constructing an unsafe URL.
   if (!/^[a-z0-9_-]{8,160}$/i.test(candidate)) return null;
@@ -849,6 +854,77 @@ function extractImageCandidatesFromMarkup(html: string): string[] {
   return [...new Set(candidates)];
 }
 
+function extractBalancedJson(text: string, start: number): string | null {
+  const opening = text[start];
+  if (opening !== "{" && opening !== "[") return null;
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{" || char === "[") stack.push(char);
+    else if (char === "}" || char === "]") {
+      const expected = char === "}" ? "{" : "[";
+      if (stack.pop() !== expected) return null;
+      if (stack.length === 0) return text.slice(start, index + 1);
+    }
+  }
+  return null;
+}
+
+function extractEmbeddedJsonPayloads(html: string): any[] {
+  const payloads: any[] = [];
+  const scripts = html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi);
+  for (const match of scripts) {
+    const body = (match[1] || "").trim();
+    if (!body || body.length > 2_000_000) continue;
+
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed !== null) payloads.push(parsed);
+    } catch { /* Most script tags contain JavaScript wrappers, not raw JSON. */ }
+
+    // Parse object/array literals assigned to SPA state variables without eval.
+    let scanned = 0;
+    for (let index = 0; index < body.length && scanned < 8; index += 1) {
+      if (body[index] !== "{" && body[index] !== "[") continue;
+      const snippet = extractBalancedJson(body, index);
+      if (!snippet) continue;
+      scanned += 1;
+      let parsedSuccessfully = false;
+      try {
+        const parsed = JSON.parse(snippet);
+        if (parsed !== null) {
+          payloads.push(parsed);
+          parsedSuccessfully = true;
+        }
+      } catch { /* An outer JS object may contain a valid nested JSON object. */ }
+      if (parsedSuccessfully) index += snippet.length - 1;
+    }
+
+    // Also support JSON.parse("{...}") wrappers used by some app bundles.
+    const jsonParseString = body.match(/JSON\.parse\(\s*("(?:\\.|[^"\\])*")\s*\)/);
+    if (jsonParseString?.[1]) {
+      try {
+        const decoded = JSON.parse(jsonParseString[1]);
+        const parsed = typeof decoded === "string" ? JSON.parse(decoded) : decoded;
+        if (parsed !== null) payloads.push(parsed);
+      } catch { /* Ignore malformed serialized state. */ }
+    }
+  }
+  return payloads;
+}
+
 function extractShopeeImageFromHtml(html: string, pageUrl: string): string | null {
   if (!html) return null;
   if (/captcha|verify\s+you\s+are\s+human|robot\s+check/i.test(html.slice(0, 150000))) {
@@ -889,12 +965,103 @@ function extractShopeeImageFromHtml(html: string, pageUrl: string): string | nul
     } catch { /* Ignore malformed JSON-LD. */ }
   }
 
-  // Last resort: locate public Shopee CDN image URLs embedded in page state.
+  // Shopee often embeds image IDs, rather than full URLs, in serialized SPA state.
+  // Read only image-related fields and convert valid image IDs to its CDN format.
+  for (const payload of extractEmbeddedJsonPayloads(html)) {
+    const values: string[] = [];
+    collectShopeeImageValues(payload, values);
+    for (const value of values) {
+      const image = toShopeeCdnImage(value);
+      if (image) return image;
+    }
+  }
+
+  // Last resort: locate public Shopee CDN image URLs embedded in page markup.
   for (const candidate of extractImageCandidatesFromMarkup(html)) {
     const image = isAllowedShopeeImage(candidate, pageUrl);
     if (image) return image;
   }
   return null;
+}
+
+/**
+ * Try Shopee's JSON item endpoint through ZenRows' residential proxy before
+ * paying for a full browser-rendered product page.
+ */
+async function extractShopeeImageViaZenRowsApi(shopId: string, itemId: string): Promise<string | null> {
+  const apiKey = process.env.ZENROWS_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const targetUrl = `https://shopee.vn/api/v4/item/get?itemid=${encodeURIComponent(itemId)}&shopid=${encodeURIComponent(shopId)}`;
+  const endpoint = new URL("https://api.zenrows.com/v1/");
+  endpoint.searchParams.set("apikey", apiKey);
+  endpoint.searchParams.set("url", targetUrl);
+  endpoint.searchParams.set("premium_proxy", "true");
+  endpoint.searchParams.set("proxy_country", process.env.ZENROWS_PROXY_COUNTRY?.trim() || "vn");
+  endpoint.searchParams.set("custom_headers", "true");
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 35000);
+  try {
+    const response = await fetch(endpoint.toString(), {
+      method: "GET",
+      redirect: "error",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "application/json, text/plain, */*",
+        "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+        Referer: `https://shopee.vn/product/${shopId}/${itemId}`,
+        Origin: "https://shopee.vn",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+    });
+    if (!response.ok) {
+      console.warn(`Shopee API via scraping provider returned HTTP ${response.status} for ${shopId}/${itemId}`);
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const raw = (await response.text()).slice(0, 4_000_000).trim();
+    let payload: any;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      console.warn(`Shopee API via scraping provider returned non-JSON content for ${shopId}/${itemId} (length=${raw.length})`);
+      return null;
+    }
+
+    const data = payload?.data;
+    if (!data || typeof data !== "object" || payload?.error) {
+      console.warn(`Shopee API via scraping provider returned no product data for ${shopId}/${itemId}`);
+      return null;
+    }
+    const returnedShopId = data.shopid ?? data.shop_id ?? data.item?.shopid ?? data.item?.shop_id;
+    const returnedItemId = data.itemid ?? data.item_id ?? data.item?.itemid ?? data.item?.item_id;
+    if ((returnedShopId != null && String(returnedShopId) !== shopId) ||
+        (returnedItemId != null && String(returnedItemId) !== itemId)) {
+      console.warn(`Shopee API via scraping provider returned mismatched product identifiers for ${shopId}/${itemId}`);
+      return null;
+    }
+
+    const values: string[] = [];
+    collectShopeeImageValues(data, values);
+    for (const value of values) {
+      const image = toShopeeCdnImage(value);
+      if (image) {
+        console.info(`Shopee image found through proxied item API for ${shopId}/${itemId}`);
+        return image;
+      }
+    }
+    console.warn(`Shopee proxied item API returned product data but no valid image for ${shopId}/${itemId}`);
+    return null;
+  } catch (error: any) {
+    const reason = error?.name === "AbortError" ? "timeout after 35000ms" : (error?.message || error?.name || "unknown error");
+    console.warn(`Shopee API via scraping provider failed for ${shopId}/${itemId}: ${reason}`);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 /**
@@ -916,6 +1083,7 @@ async function extractShopeeImageWithZenRows(productUrl: string): Promise<string
   endpoint.searchParams.set("premium_proxy", "true");
   // Ask for a Vietnam exit IP to receive the localized Shopee product page.
   endpoint.searchParams.set("proxy_country", process.env.ZENROWS_PROXY_COUNTRY?.trim() || "vn");
+  endpoint.searchParams.set("wait", process.env.ZENROWS_WAIT_MS?.trim() || "2500");
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 55000);
@@ -938,7 +1106,10 @@ async function extractShopeeImageWithZenRows(productUrl: string): Promise<string
     const html = (await response.text()).slice(0, 8_000_000);
     const image = extractShopeeImageFromHtml(html, productUrl);
     if (!image) {
-      console.warn("Shopee scraping provider returned HTML but no valid Shopee CDN image was found");
+      const imageMarkers = (html.match(/image_id|image_url|susercontent|og:image/gi) || []).length;
+      const scriptCount = (html.match(/<script\b/gi) || []).length;
+      const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, " ").slice(0, 100) || "(missing)";
+      console.warn(`Shopee scraping provider returned HTML without a recognized product image (length=${html.length}, scripts=${scriptCount}, imageMarkers=${imageMarkers}, title=${title})`);
       return null;
     }
     console.info("Shopee product image found through external scraping provider");
@@ -963,6 +1134,8 @@ async function extractShopeeImage(productUrl: string): Promise<string | null> {
   if (ids) {
     const apiImage = await extractShopeeImageFromApi(ids.shopId, ids.itemId);
     if (apiImage) return apiImage;
+    const proxiedApiImage = await extractShopeeImageViaZenRowsApi(ids.shopId, ids.itemId);
+    if (proxiedApiImage) return proxiedApiImage;
     console.info(`Shopee item API fallback: trying public HTML metadata for ${ids.shopId}/${ids.itemId}`);
   }
 
