@@ -580,7 +580,12 @@ function getShopeeProductUrl(rawUrl: string): string | null {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
     if (host !== "shopee.vn" && host !== "www.shopee.vn") return null;
-    const match = parsed.pathname.match(/^\/product\/(\d+)\/(\d+)\/?$/);
+
+    // Shopee links are commonly shared in either /product/shopId/itemId
+    // or SEO form /product-name-i.shopId.itemId.
+    const pathMatch = parsed.pathname.match(/^\/product\/(\d+)\/(\d+)\/?$/i);
+    const seoMatch = parsed.pathname.match(/-i\.(\d+)\.(\d+)(?:\/|$)/i);
+    const match = pathMatch || seoMatch;
     if (!match) return null;
     return `https://shopee.vn/product/${match[1]}/${match[2]}`;
   } catch {
@@ -620,86 +625,115 @@ function getMetaContent(html: string, key: string): string | null {
     for (const match of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
       attrs[match[1].toLowerCase()] = decodeHtmlAttribute(match[2] ?? match[3] ?? match[4] ?? "");
     }
-    const property = (attrs.property || attrs.name || attrs.itemprop || "").toLowerCase();
-    if (property === key.toLowerCase() && attrs.content) return attrs.content;
+    // Check every possible metadata attribute independently; HTML attribute
+    // order and the presence of unrelated property/name values must not matter.
+    const keys = [attrs.property, attrs.name, attrs.itemprop].filter(Boolean).map((value) => value!.toLowerCase());
+    if (keys.includes(key.toLowerCase()) && attrs.content) return attrs.content;
   }
   return null;
 }
 
+function extractImageCandidatesFromMarkup(html: string): string[] {
+  const candidates: string[] = [];
+  // Product images are also embedded in serialized page state. Normalize the
+  // escaped URL forms commonly used inside script tags before matching them.
+  const normalized = html
+    .replace(/\\\//g, "/")
+    .replace(/\\u002[fF]/g, "/")
+    .replace(/&amp;/g, "&");
+  const imagePattern = /https?:[^\s"'<>\\]+(?:susercontent\.com|shopee\.vn)[^\s"'<>\\]*/gi;
+  for (const match of normalized.matchAll(imagePattern)) {
+    const candidate = decodeHtmlAttribute(match[0]).replace(/[),;]+$/, "");
+    if (/susercontent\.com/i.test(candidate) && /\/file\//i.test(candidate)) candidates.push(candidate);
+  }
+  // Also support protocol-relative CDN URLs.
+  for (const match of normalized.matchAll(/(?:https?:)?\/\/[^\s"'<>]+susercontent\.com\/file\/[^\s"'<>]+/gi)) {
+    candidates.push(match[0].startsWith("//") ? `https:${match[0]}` : match[0]);
+  }
+  return [...new Set(candidates)];
+}
+
 async function extractShopeeImage(productUrl: string): Promise<string | null> {
   const canonicalUrl = getShopeeProductUrl(productUrl);
-  if (!canonicalUrl) return null;
+  if (!canonicalUrl) {
+    console.warn("Shopee image lookup skipped: unsupported product URL", productUrl);
+    return null;
+  }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const headers = {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-      Accept: "text/html,application/xhtml+xml",
-      "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
-    };
-    let currentUrl = canonicalUrl;
-    let response: Response | null = null;
-    // Follow only Shopee-owned redirects; never fetch an arbitrary redirect target.
-    for (let redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
-      const current = new URL(currentUrl);
-      const host = current.hostname.toLowerCase();
-      if (current.protocol !== "https:" || (host !== "shopee.vn" && host !== "www.shopee.vn")) return null;
-      response = await fetch(currentUrl, {
-        method: "GET",
-        redirect: "manual",
-        signal: controller.signal,
-        headers,
-      });
-      if (![301, 302, 303, 307, 308].includes(response.status)) break;
-      const location = response.headers.get("location");
-      if (!location || redirectCount === 5) return null;
-      currentUrl = new URL(location, currentUrl).toString();
+    const response = await fetch(canonicalUrl, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+      },
+    });
+    if (!response.ok) {
+      console.warn(`Shopee image lookup returned HTTP ${response.status} for ${canonicalUrl}`);
+      return null;
     }
-    if (!response?.ok) return null;
+    const finalUrl = new URL(response.url || canonicalUrl);
+    const finalHost = finalUrl.hostname.toLowerCase();
+    if (finalHost !== "shopee.vn" && finalHost !== "www.shopee.vn") {
+      console.warn("Shopee image lookup redirected outside Shopee", response.url);
+      return null;
+    }
 
-    const pageUrl = currentUrl;
-    const html = (await response.text()).slice(0, 4_000_000);
-    const metadataKeys = [
-      "og:image",
-      "og:image:secure_url",
-      "twitter:image",
-      "twitter:image:src",
-      "image",
-    ];
+    const html = (await response.text()).slice(0, 6_000_000);
+    if (/captcha|verify\s+you\s+are\s+human|robot\s+check/i.test(html.slice(0, 100000))) {
+      console.warn("Shopee returned a verification page; image extraction is unavailable for", canonicalUrl);
+      return null;
+    }
+
+    const metadataKeys = ["og:image", "og:image:secure_url", "twitter:image", "twitter:image:src", "image"];
     for (const key of metadataKeys) {
       const candidate = getMetaContent(html, key);
       if (candidate) {
-        const image = isAllowedShopeeImage(candidate, pageUrl);
+        const image = isAllowedShopeeImage(candidate, finalUrl.toString());
         if (image) return image;
       }
     }
 
-    // Some Shopee page versions expose the primary image in JSON-LD instead
-    // of Open Graph metadata. Read only public page markup; no private API.
+    // JSON-LD can contain nested Product/Offer objects, so walk all object
+    // values rather than only @graph and top-level arrays.
     const jsonLdBlocks = html.match(/<script[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi) || [];
     for (const block of jsonLdBlocks) {
       const json = block.replace(/^<[\s\S]*?>/, "").replace(/<\/script>$/i, "");
       try {
         const data = JSON.parse(json);
-        const candidates: unknown[] = [];
+        const candidates: string[] = [];
         const visit = (value: any) => {
           if (!value || typeof value !== "object") return;
           if (typeof value.image === "string") candidates.push(value.image);
-          else if (Array.isArray(value.image)) candidates.push(...value.image);
-          if (value["@graph"]) visit(value["@graph"]);
-          if (Array.isArray(value)) value.forEach(visit);
+          else if (Array.isArray(value.image)) value.image.forEach((item: any) => {
+            if (typeof item === "string") candidates.push(item);
+            else if (item?.url) candidates.push(String(item.url));
+          });
+          else if (value.image?.url) candidates.push(String(value.image.url));
+          Object.values(value).forEach(visit);
         };
         visit(data);
         for (const candidate of candidates) {
-          const image = isAllowedShopeeImage(String(candidate), pageUrl);
+          const image = isAllowedShopeeImage(candidate, finalUrl.toString());
           if (image) return image;
         }
       } catch { /* Ignore malformed JSON-LD. */ }
     }
+
+    // Last resort: locate public CDN image URLs embedded in page state.
+    for (const candidate of extractImageCandidatesFromMarkup(html)) {
+      const image = isAllowedShopeeImage(candidate, finalUrl.toString());
+      if (image) return image;
+    }
+    console.warn("Shopee page loaded but no public product image metadata was found", canonicalUrl);
     return null;
   } catch (error: any) {
-    if (error?.name !== "AbortError") console.warn("Shopee product image lookup failed:", error?.message || error);
+    console.warn("Shopee product image lookup failed:", error?.name || error?.message || error);
     return null;
   } finally {
     clearTimeout(timeout);

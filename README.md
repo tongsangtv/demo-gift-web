@@ -68,3 +68,8 @@ The Express server reads and writes the `products` table through Supabase REST.
 `product_url` is unique, so re-importing the same product page updates its row.
 A Render Persistent Disk is not required for this database-backed catalog.
 
+
+
+### Shopee image lookup troubleshooting
+
+The importer checks Open Graph/Twitter metadata, nested JSON-LD, and public image CDN URLs embedded in the product page. Shopee may still return a verification page or omit public metadata; in that case the server logs the reason and leaves an existing `image_url` unchanged. A blank `image_url` cannot be populated when Shopee blocks the server request.
