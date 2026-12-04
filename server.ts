@@ -1194,6 +1194,9 @@ app.post("/api/imported-products", async (req, res) => {
   try {
     let imageFound = 0;
     let imageNotFound = 0;
+    let imageSkipped = 0;
+    let imageLookupAttempted = 0;
+    const imageLookupCache = new Map<string, Promise<string | null>>();
 
     // Load existing rows first so a re-import never clears a saved image or
     // Affiliate URL when the new CSV leaves those optional columns blank.
@@ -1205,14 +1208,21 @@ app.post("/api/imported-products", async (req, res) => {
     const existingByUrl = new Map<string, any>(
       (Array.isArray(existingRows) ? existingRows : []).map((row: any) => [row.product_url, row] as [string, any]),
     );
+    // Share any image supplied in the CSV across duplicate product rows too.
+    const suppliedImageByUrl = new Map<string, string>();
+    for (const product of cleaned as any[]) {
+      if (product.image_url) suppliedImageByUrl.set(product.product_url, product.image_url);
+    }
 
     // Keep network usage modest and avoid looking up images already present.
     for (let index = 0; index < cleaned.length; index += 4) {
       const batch = cleaned.slice(index, index + 4);
       await Promise.all(batch.map(async (product: any) => {
         const existing = existingByUrl.get(product.product_url);
-        if (!product.image_url && existing?.image_url) {
-          product.image_url = existing.image_url;
+        const existingImage = String(existing?.image_url || "").trim();
+        const suppliedDuplicateImage = suppliedImageByUrl.get(product.product_url) || "";
+        if (!product.image_url && (existingImage || suppliedDuplicateImage)) {
+          product.image_url = existingImage || suppliedDuplicateImage;
         }
         if (!product.affiliate_url && existing?.affiliate_url) {
           product.affiliate_url = existing.affiliate_url;
@@ -1220,14 +1230,29 @@ app.post("/api/imported-products", async (req, res) => {
         if (product.original_price == null && existing?.original_price != null) {
           product.original_price = existing.original_price;
         }
-        if (!product.image_url) {
-          const imageUrl = await extractShopeeImage(product.imageLookupUrl || product.product_url);
-          if (imageUrl) {
-            product.image_url = imageUrl;
-            imageFound += 1;
-          } else {
-            imageNotFound += 1;
-          }
+
+        // IMPORTANT: an image from the CSV or an existing Supabase row means
+        // there is nothing to scrape. This guard runs before Shopee and ZenRows.
+        if (product.image_url) {
+          imageSkipped += 1;
+          console.info(`Shopee image lookup skipped: image_url already exists for ${product.product_url}`);
+          return;
+        }
+
+        // Avoid duplicate ZenRows/API requests if the same product appears
+        // more than once in a single CSV import batch/request.
+        let lookupPromise = imageLookupCache.get(product.product_url);
+        if (!lookupPromise) {
+          imageLookupAttempted += 1;
+          lookupPromise = extractShopeeImage(product.imageLookupUrl || product.product_url);
+          imageLookupCache.set(product.product_url, lookupPromise);
+        }
+        const imageUrl = await lookupPromise;
+        if (imageUrl) {
+          product.image_url = imageUrl;
+          imageFound += 1;
+        } else {
+          imageNotFound += 1;
         }
       }));
     }
@@ -1252,6 +1277,8 @@ app.post("/api/imported-products", async (req, res) => {
       skipped: products.length - cleaned.length,
       imageFound,
       imageNotFound,
+      imageSkipped,
+      imageLookupAttempted,
     });
   } catch (error: any) {
     console.error("Could not save imported products to Supabase:", error);

@@ -46,9 +46,13 @@ when the first two methods do not find an image. Shopee may still block a reques
 return a challenge, or omit image metadata; in that case the product is imported
 and an existing saved image is retained. When re-importing a product, an existing
 image and Affiliate URL are retained if the CSV leaves those optional columns
-blank. The `affiliate_url` remains the purchase-button destination and is stored
-separately from `product_url`. The import response reports how many new images were
-found.
+blank. Image lookup is skipped completely when the CSV already supplies `image_url`
+or Supabase already has a non-empty `image_url` for that `product_url`; in these
+cases neither the Shopee image endpoint nor ZenRows is called. Duplicate product
+URLs in the same import request share one image lookup. The import response reports
+how many products skipped image lookup, how many new lookups were attempted, and
+how many images were found. The `affiliate_url` remains the purchase-button
+destination and is stored separately from `product_url`.
 
 ### Server configuration
 

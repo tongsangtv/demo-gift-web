@@ -132,6 +132,8 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
       let skipped = 0;
       let imageFound = 0;
       let imageNotFound = 0;
+      let imageSkipped = 0;
+      let imageLookupAttempted = 0;
       let total = 0;
       // Send small sequential chunks so a large CSV does not exceed Render's
       // request time limit. Re-imports are safe because product_url is unique.
@@ -147,10 +149,12 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         skipped += Number(result.skipped || 0);
         imageFound += Number(result.imageFound || 0);
         imageNotFound += Number(result.imageNotFound || 0);
+        imageSkipped += Number(result.imageSkipped || 0);
+        imageLookupAttempted += Number(result.imageLookupAttempted || 0);
         total = Number(result.total || total);
         setMessage(`Đang xử lý ${Math.min(offset + chunk.length, products.length)}/${products.length} sản phẩm…`);
       }
-      setMessage(`Hoàn tất: ${imported} sản phẩm đã nhập/cập nhật. Tự lấy được ảnh: ${imageFound}; chưa lấy được ảnh: ${imageNotFound}. Tổng kho: ${total}. Bỏ qua: ${skipped}.`);
+      setMessage(`Hoàn tất: ${imported} sản phẩm đã nhập/cập nhật. Ảnh đã có nên bỏ qua tìm kiếm: ${imageSkipped}; số lượt tìm ảnh mới: ${imageLookupAttempted}; lấy được ảnh: ${imageFound}; chưa lấy được: ${imageNotFound}. Tổng kho: ${total}. Dòng không hợp lệ: ${skipped}.`);
       onImported();
     } catch (err: any) {
       setError(true); setMessage(err?.message || 'Có lỗi khi đọc CSV. Nếu đã xử lý một phần, các lượt trước vẫn được lưu; bạn có thể nhập lại toàn bộ file.');
