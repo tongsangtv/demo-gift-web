@@ -596,6 +596,98 @@ function getShopeeProductUrl(rawUrl: string): string | null {
   return ids ? `https://shopee.vn/product/${ids.shopId}/${ids.itemId}` : null;
 }
 
+const SHOPEE_AFFILIATE_HOSTS = new Set([
+  "s.shopee.vn",
+  "shopee.vn",
+  "www.shopee.vn",
+  "shope.ee",
+  "s.shopee.com",
+  "www.shopee.com",
+]);
+
+function isAllowedShopeeAffiliateUrl(rawUrl: string): URL | null {
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== "https:" || !SHOPEE_AFFILIATE_HOSTS.has(url.hostname.toLowerCase())) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+// Resolve Shopee short Affiliate links on the server. The original Affiliate
+// URL is stored separately and is never replaced by this canonical product URL.
+async function resolveShopeeAffiliateProductUrl(rawUrl: string): Promise<string | null> {
+  let current = isAllowedShopeeAffiliateUrl(rawUrl);
+  if (!current) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    for (let hop = 0; hop < 8; hop++) {
+      const directProductUrl = getShopeeProductUrl(current.toString());
+      if (directProductUrl) return directProductUrl;
+
+      const response = await fetch(current.toString(), {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+          "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+        },
+      });
+      const location = response.headers.get("location");
+      if (location && [301, 302, 303, 307, 308].includes(response.status)) {
+        const next = isAllowedShopeeAffiliateUrl(new URL(location, current).toString());
+        await response.body?.cancel().catch(() => undefined);
+        if (!next) {
+          console.warn("Shopee Affiliate redirect left the allowed Shopee domains");
+          return null;
+        }
+        current = next;
+        continue;
+      }
+
+      const responseUrl = isAllowedShopeeAffiliateUrl(response.url || current.toString());
+      if (responseUrl) {
+        const resolvedFromResponse = getShopeeProductUrl(responseUrl.toString());
+        if (resolvedFromResponse) {
+          await response.body?.cancel().catch(() => undefined);
+          return resolvedFromResponse;
+        }
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        console.warn(`Shopee Affiliate link resolution returned HTTP ${response.status}`);
+        return null;
+      }
+
+      const html = (await response.text()).slice(0, 1_500_000);
+      const canonicalMatch = html.match(/<link\b[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)["']/i)
+        || html.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']canonical["']/i);
+      const candidates = [
+        getMetaContent(html, "og:url"),
+        canonicalMatch?.[1] ? decodeHtmlAttribute(canonicalMatch[1]) : null,
+      ];
+      for (const candidate of candidates) {
+        if (!candidate) continue;
+        const allowed = isAllowedShopeeAffiliateUrl(new URL(candidate, current).toString());
+        const productUrl = allowed ? getShopeeProductUrl(allowed.toString()) : null;
+        if (productUrl) return productUrl;
+      }
+      return null;
+    }
+    console.warn("Shopee Affiliate link exceeded the redirect limit");
+    return null;
+  } catch (error: any) {
+    console.warn("Shopee Affiliate link resolution failed:", error?.name || error?.message || error);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function collectShopeeImageValues(
   value: any,
   output: string[],
@@ -889,43 +981,40 @@ app.post("/api/imported-products", async (req, res) => {
       .json({ error: "Mỗi lượt xử lý tối đa 20 sản phẩm. Trình nhập CSV sẽ tự chia file thành từng lượt." });
   }
 
-  const cleaned = products
-    .map((item: any) => {
-      const title = String(item?.title || "")
-        .trim()
-        .slice(0, 300);
-      const productUrlInput = String(item?.productUrl || "").trim();
-      const productUrl = getShopeeProductUrl(productUrlInput);
-      const affiliateUrl = String(item?.affiliateUrl || "").trim();
-      const image = String(item?.image || "").trim();
-      const price = Number(item?.price);
-      const originalPrice =
-        item?.originalPrice == null || item.originalPrice === ""
-          ? null
-          : Number(item.originalPrice);
-      if (
-        !title ||
-        !Number.isFinite(price) ||
-        price < 0 ||
-        !productUrl
-      )
-        return null;
-      return {
-        name: title,
-        price: Math.round(price),
-        original_price:
-          Number.isFinite(originalPrice) && originalPrice >= 0
-            ? Math.round(originalPrice)
-            : null,
-        image_url: /^https?:\/\//i.test(image) ? image : null,
-        product_url: productUrl,
-        affiliate_url: /^https?:\/\//i.test(affiliateUrl) ? affiliateUrl : null,
-        category: String(item?.categoryName || "Quà tặng khác").slice(0, 120),
-        source: "shopee",
-        updated_at: new Date().toISOString(),
-      };
-    })
-    .filter(Boolean);
+  const cleaned = (await Promise.all(products.map(async (item: any) => {
+    const title = String(item?.title || "").trim().slice(0, 300);
+    const productUrlInput = String(item?.productUrl || "").trim();
+    const affiliateUrlInput = String(item?.affiliateUrl || "").trim();
+    const directProductUrl = getShopeeProductUrl(productUrlInput);
+    const affiliateProductUrl = affiliateUrlInput
+      ? await resolveShopeeAffiliateProductUrl(affiliateUrlInput)
+      : null;
+    // product_url remains the stable database key; if it is absent, derive it
+    // from the Affiliate redirect. Keep affiliate_url byte-for-byte unchanged.
+    const productUrl = directProductUrl || affiliateProductUrl;
+    const imageLookupUrl = affiliateProductUrl || directProductUrl;
+    const affiliateUrl = isAllowedShopeeAffiliateUrl(affiliateUrlInput) ? affiliateUrlInput : "";
+    const image = String(item?.image || "").trim();
+    const price = Number(item?.price);
+    const originalPrice = item?.originalPrice == null || item.originalPrice === ""
+      ? null
+      : Number(item.originalPrice);
+    if (!title || !Number.isFinite(price) || price < 0 || !productUrl) return null;
+    return {
+      name: title,
+      price: Math.round(price),
+      original_price: Number.isFinite(originalPrice) && originalPrice >= 0
+        ? Math.round(originalPrice)
+        : null,
+      image_url: /^https?:\/\//i.test(image) ? image : null,
+      product_url: productUrl,
+      affiliate_url: affiliateUrl || null,
+      category: String(item?.categoryName || "Quà tặng khác").slice(0, 120),
+      source: "shopee",
+      updated_at: new Date().toISOString(),
+      imageLookupUrl: imageLookupUrl || productUrl,
+    };
+  }))).filter(Boolean);
 
   if (cleaned.length === 0) {
     return res
@@ -963,7 +1052,7 @@ app.post("/api/imported-products", async (req, res) => {
           product.original_price = existing.original_price;
         }
         if (!product.image_url) {
-          const imageUrl = await extractShopeeImage(product.product_url);
+          const imageUrl = await extractShopeeImage(product.imageLookupUrl || product.product_url);
           if (imageUrl) {
             product.image_url = imageUrl;
             imageFound += 1;
@@ -973,10 +1062,15 @@ app.post("/api/imported-products", async (req, res) => {
         }
       }));
     }
+    // imageLookupUrl is internal-only and is not a Supabase column.
+    const rowsToSave = cleaned.map((product: any) => {
+      const { imageLookupUrl: _imageLookupUrl, ...row } = product;
+      return row;
+    });
     const saved = await supabaseRequest("products?on_conflict=product_url", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-      body: JSON.stringify(cleaned),
+      body: JSON.stringify(rowsToSave),
     });
     const totalRows = await supabaseRequest("products?select=id");
     return res.json({

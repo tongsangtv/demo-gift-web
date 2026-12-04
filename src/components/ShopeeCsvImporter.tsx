@@ -110,7 +110,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         if (index >= 0) indexes[key] = index;
       });
       if (indexes.title === undefined || indexes.price === undefined || indexes.productUrl === undefined) {
-        throw new Error('Thiếu cột bắt buộc: tên sản phẩm, giá và product_url (link sản phẩm Shopee). Hãy tải file mẫu để xem định dạng.');
+        throw new Error('Thiếu cột bắt buộc: tên sản phẩm và giá; cần có product_url hoặc affiliate_url. Hãy tải file mẫu để xem định dạng.');
       }
       const products: ImportedProduct[] = rows.slice(1).map((row, index) => {
         const title = getValue(row, indexes, 'title');
@@ -120,7 +120,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         const originalRaw = getValue(row, indexes, 'originalPrice');
         const rawCategory = getValue(row, indexes, 'categoryName');
         return {
-          id: `shopee-csv-${index}-${btoa(unescape(encodeURIComponent(productUrl))).replace(/[^a-z0-9]/gi, '').slice(0, 18)}`,
+          id: `shopee-csv-${index}-${btoa(unescape(encodeURIComponent(productUrl || affiliateUrl))).replace(/[^a-z0-9]/gi, '').slice(0, 18)}`,
           title, price,
           originalPrice: originalRaw ? parsePrice(originalRaw) : undefined,
           image: getValue(row, indexes, 'image'),
@@ -129,8 +129,8 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
           categoryName: inferCategory(rawCategory || title),
           shortDesc: 'Sản phẩm được nhập từ danh sách Shopee Affiliate.',
         };
-      }).filter((item) => item.title && Number.isFinite(item.price) && item.price >= 0 && /^https?:\/\//i.test(item.productUrl));
-      if (!products.length) throw new Error('Không tìm thấy dòng hợp lệ. Kiểm tra giá và link sản phẩm trong CSV.');
+      }).filter((item) => item.title && Number.isFinite(item.price) && item.price >= 0 && (/^https?:\/\//i.test(item.productUrl) || /^https?:\/\//i.test(item.affiliateUrl)));
+      if (!products.length) throw new Error('Không tìm thấy dòng hợp lệ. Kiểm tra giá và product_url hoặc affiliate_url trong CSV.');
       if (!adminToken.trim()) throw new Error('Nhập mã quản trị PRODUCT_IMPORT_TOKEN trước khi tải CSV.');
       let imported = 0;
       let skipped = 0;
@@ -177,7 +177,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         <input type="file" accept=".csv,text/csv" className="sr-only" disabled={busy} onChange={(event) => { importFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
       </label>
       {message && <div className={`flex items-start gap-2 text-sm ${error ? 'text-rose-700' : 'text-emerald-700'}`}>{error ? <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" /> : <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />}<span>{message}</span></div>}
-      <p className="text-[11px] text-stone-400">Nhập mã quản trị trước khi tải lên. Cột bắt buộc: product_name, price, product_url. Cột affiliate_url dùng cho nút mua hàng; image_url có thể để trống để máy chủ thử lấy ảnh từ trang sản phẩm. Hỗ trợ thêm original_price và category.</p>
+      <p className="text-[11px] text-stone-400">Nhập mã quản trị trước khi tải lên. Cột bắt buộc: product_name, price và một trong hai cột product_url/affiliate_url. Có thể chỉ cung cấp affiliate_url; hệ thống sẽ thử phân giải link để tìm sản phẩm. Giữ nguyên affiliate_url để dùng cho nút mua hàng; image_url có thể để trống để máy chủ thử lấy ảnh. Hỗ trợ thêm original_price và category.</p>
     </section>
   );
 };
