@@ -104,16 +104,21 @@ ${JSON.stringify(products.map((item) => ({
 Occasions hợp lệ: anniversary_love, wedding_anniversary, birthday, valentine, christmas_newyear, graduation_job, friendship_day, parents_day, just_because.
 Mỗi sản phẩm phải có đủ các trường văn bản shortDesc, whyItFits, presentationTip, shoppingAdvice. relationshipFit và personalityFitAdvice chỉ cần các khóa đã chọn.`;
 
-  // GEMINI_PRODUCT_MODEL can override the primary model without changing code.
-  // These model IDs are currently listed as stable Gemini Developer API models.
-  const primaryModel = process.env.GEMINI_PRODUCT_MODEL?.trim() || "gemini-3.8-flash";
-  const modelsToTry = [...new Set([primaryModel, "gemini-3.5-flash-lite"])];
+  // Prefer a stable, lower-latency Flash model after repeated overload reports on 3.8.
+  // Both the primary and fallback list can be overridden in Render environment variables.
+  const primaryModel = process.env.GEMINI_PRODUCT_MODEL?.trim() || "gemini-3.6-flash";
+  const configuredFallbacks = (process.env.GEMINI_PRODUCT_FALLBACK_MODELS ||
+    "gemini-3.5-flash-lite,gemini-3.1-flash-lite")
+    .split(",").map((value) => value.trim()).filter(Boolean);
+  const modelsToTry = [...new Set([primaryModel, ...configuredFallbacks])];
   let lastError: unknown = null;
 
-  for (const modelName of modelsToTry) {
-    // Retry transient overload/rate-limit/network failures with exponential backoff.
-    // Do not retry malformed requests, invalid keys, or permission errors.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let modelIndex = 0; modelIndex < modelsToTry.length; modelIndex += 1) {
+    const modelName = modelsToTry[modelIndex];
+    // Give the primary model two bounded retries. If it remains overloaded,
+    // make one attempt per fallback model rather than flooding the same service.
+    const maxAttempts = modelIndex === 0 ? 3 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
         const response = await ai.models.generateContent({
           model: modelName,
@@ -152,9 +157,15 @@ Mỗi sản phẩm phải có đủ các trường văn bản shortDesc, whyItFi
         lastError = error;
         const retryable = isRetryableGeminiError(error);
         const status = getGeminiHttpStatus(error);
-        console.warn(`Gemini product metadata failed with ${modelName} (attempt ${attempt + 1}/3, status ${status ?? "unknown"}): ${error?.message || error}`);
+        console.warn(`Gemini product metadata failed with ${modelName} (attempt ${attempt + 1}/${maxAttempts}, status ${status ?? "unknown"}): ${error?.message || error}`);
 
-        if (!retryable || attempt === 2) break;
+        if (!retryable) {
+          // Invalid credentials, permissions, or request payloads are not fixed
+          // by trying another model. A missing model (404) may use a fallback.
+          if (status !== 404) throw error;
+          break;
+        }
+        if (attempt === maxAttempts - 1) break;
         const delayMs = getGeminiRetryDelayMs(attempt);
         console.info(`Gemini ${modelName} is temporarily unavailable; retrying in ${delayMs}ms.`);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -1218,7 +1229,7 @@ app.post("/api/gemini/enrich-missing-products", async (req, res) => {
         retryable: true,
         retryAfterSeconds: 30,
         remaining,
-        error: `Gemini đang tạm quá tải hoặc chưa thể xử lý yêu cầu (HTTP ${status || 503}). Sản phẩm đã lưu trước đó vẫn được giữ nguyên. Hãy đợi khoảng 30–60 giây rồi chạy lại để tiếp tục phần còn thiếu.`,
+        error: `Gemini đang tạm quá tải (HTTP ${status || 503}) trên các model dự phòng đã thử. Sản phẩm đã lưu trước đó vẫn được giữ nguyên. Hệ thống có thể tự thử lại sau 30–120 giây.`,
       });
     }
 

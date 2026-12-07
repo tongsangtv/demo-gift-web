@@ -16,6 +16,8 @@ test('does not retry non-transient client errors', () => {
 
 test('uses increasing retry delays with bounded jitter', () => {
   assert.equal(getGeminiRetryDelayMs(0, 0), 1000);
-  assert.equal(getGeminiRetryDelayMs(1, 1), 2350);
+  assert.equal(getGeminiRetryDelayMs(1, 1), 2500);
   assert.equal(getGeminiRetryDelayMs(2, 0), 4000);
+  assert.equal(getGeminiRetryDelayMs(3, 1), 10000);
+  assert.equal(getGeminiRetryDelayMs(6, 1), 60000);
 });

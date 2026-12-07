@@ -28,8 +28,9 @@ export function isRetryableGeminiError(error: unknown): boolean {
 
 /** Exponential delay with a small jitter to avoid synchronized retries. */
 export function getGeminiRetryDelayMs(retryIndex: number, randomValue = Math.random()): number {
-  const safeIndex = Math.max(0, Math.min(5, Math.floor(retryIndex)));
-  const baseDelay = Math.min(8000, 1000 * (2 ** safeIndex));
-  const jitter = Math.max(0, Math.min(1, randomValue)) * 350;
-  return Math.round(baseDelay + jitter);
+  const safeIndex = Math.max(0, Math.min(6, Math.floor(retryIndex)));
+  const baseDelay = Math.min(60000, 1000 * (2 ** safeIndex));
+  // Up to 25% jitter (capped at 3 seconds) prevents synchronized retries.
+  const jitter = Math.max(0, Math.min(1, randomValue)) * Math.min(3000, baseDelay * 0.25);
+  return Math.min(60000, Math.round(baseDelay + jitter));
 }

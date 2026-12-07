@@ -85,16 +85,38 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
     let generated = 0;
     let remaining = Number.POSITIVE_INFINITY;
     let previousRemaining = Number.POSITIVE_INFINITY;
+
     while (true) {
-      const response = await fetch('/api/gemini/enrich-missing-products', {
-        method: 'POST',
-        headers: { 'x-import-token': token },
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        if (response.status === 503 || result.retryable) {
-          throw new Error(result.error || 'Gemini đang tạm quá tải. Các sản phẩm đã xử lý vẫn được lưu; hãy đợi 30–60 giây rồi bấm chạy lại để tiếp tục.');
+      let response: Response | null = null;
+      let result: any = {};
+      let serviceRetry = 0;
+
+      // A 503 is an upstream capacity problem, so wait between whole-batch
+      // attempts instead of immediately hammering the same overloaded models.
+      while (true) {
+        response = await fetch('/api/gemini/enrich-missing-products', {
+          method: 'POST',
+          headers: { 'x-import-token': token },
+        });
+        result = await response.json();
+        if (response.ok || !(response.status === 503 || result.retryable)) break;
+
+        if (serviceRetry >= 3) {
+          throw new Error(result.error || 'Gemini vẫn quá tải sau 3 lần tự thử lại. Sản phẩm đã xử lý vẫn được lưu; bạn có thể chạy lại sau.');
         }
+
+        const serverDelay = Math.max(30, Number(result.retryAfterSeconds || response.headers.get('Retry-After') || 30));
+        const waitSeconds = Math.min(180, Math.max(serverDelay, [30, 60, 120][serviceRetry]));
+        serviceRetry += 1;
+        for (let secondsLeft = waitSeconds; secondsLeft > 0; secondsLeft -= 1) {
+          if (secondsLeft === waitSeconds || secondsLeft % 10 === 0 || secondsLeft <= 5) {
+            setMessage(`${progressLabel}: Gemini đang quá tải. Tự thử lại lần ${serviceRetry}/3 sau ${secondsLeft} giây…`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      }
+
+      if (!response?.ok) {
         throw new Error(result.error || 'Gemini không thể tạo nội dung sản phẩm.');
       }
       generated += Number(result.generated || 0);
@@ -233,7 +255,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         {busy ? 'Đang xử lý…' : 'Dùng Gemini tạo nội dung cho sản phẩm chưa được phân tích'}
       </button>
       {message && <div className={`flex items-start gap-2 text-sm ${error ? 'text-rose-700' : 'text-emerald-700'}`}>{error ? <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" /> : <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />}<span>{message}</span></div>}
-      <p className="text-[11px] text-stone-400">Nhập mã quản trị PRODUCT_IMPORT_TOKEN trước khi tải CSV hoặc chạy Gemini. Cần cấu hình GEMINI_API_KEY trên Render và chạy thêm lệnh SQL tạo cột ai_metadata (hướng dẫn trong docs/supabase-setup.sql). Gemini sẽ tạo mô tả, lý do phù hợp, mẹo tặng, lưu ý mua hàng, tính cách và mối quan hệ riêng cho từng sản phẩm. Nếu Gemini trả về 503 do quá tải, hãy đợi 30–60 giây rồi chạy lại; dữ liệu đã xử lý không bị mất. Cột CSV bắt buộc: product_name, price và product_url/affiliate_url; image_url, original_price, category và description/product_description là tùy chọn. Mô tả nguồn giúp Gemini phân tích chính xác hơn.</p>
+      <p className="text-[11px] text-stone-400">Nhập mã quản trị PRODUCT_IMPORT_TOKEN trước khi tải CSV hoặc chạy Gemini. Cần cấu hình GEMINI_API_KEY trên Render và chạy thêm lệnh SQL tạo cột ai_metadata (hướng dẫn trong docs/supabase-setup.sql). Gemini sẽ tạo mô tả, lý do phù hợp, mẹo tặng, lưu ý mua hàng, tính cách và mối quan hệ riêng cho từng sản phẩm. Khi Gemini trả về 503, hệ thống tự chờ và thử lại tối đa 3 lần theo nhịp 30–60–120 giây; dữ liệu đã xử lý không bị mất. Cột CSV bắt buộc: product_name, price và product_url/affiliate_url; image_url, original_price, category và description/product_description là tùy chọn. Mô tả nguồn giúp Gemini phân tích chính xác hơn.</p>
     </section>
   );
 };
