@@ -8,7 +8,7 @@ import { GiftItem, RelationshipCategory } from "./src/types/gift";
 import { AIProductMetadata, buildShopeeGiftMetadata, normalizeAIProductMetadata } from "./src/utils/productMetadata";
 import { getGeminiHttpStatus, getGeminiRetryDelayMs, isRetryableGeminiError } from "./src/utils/geminiRetry";
 import { cleanJsonOutput, getGeminiFinishReason, GeminiInvalidOutputError } from "./src/utils/geminiJson";
-import { dedupeImportedProducts } from "./src/utils/importProducts";
+import { dedupeImportedProducts, normalizeSupabaseImportRows } from "./src/utils/importProducts";
 import { explainSupabaseImportError, parseSupabaseErrorBody } from "./src/utils/supabaseError";
 
 dotenv.config();
@@ -1369,11 +1369,10 @@ app.post("/api/imported-products", async (req, res) => {
         if (!product.product_description && existing?.product_description) {
           product.product_description = existing.product_description;
         }
-        // Keep previously generated Gemini content on re-import; only products
-        // that have no AI metadata are sent to Gemini again.
-        if (existing?.ai_metadata?.provider === "gemini" && existing?.ai_metadata?.version === 1) {
-          product.ai_metadata = existing.ai_metadata;
-        }
+        // Preserve existing AI metadata on re-import. Crucially, set this key
+        // on EVERY product (null when absent): PostgREST rejects bulk JSON arrays
+        // when objects have different key sets (PGRST102).
+        product.ai_metadata = existing?.ai_metadata ?? product.ai_metadata ?? null;
 
         // IMPORTANT: an image from the CSV or an existing Supabase row means
         // there is nothing to scrape. This guard runs before Shopee and ZenRows.
@@ -1400,11 +1399,9 @@ app.post("/api/imported-products", async (req, res) => {
         }
       }));
     }
-    // imageLookupUrl is internal-only and is not a Supabase column.
-    const rowsToSave = cleaned.map((product: any) => {
-      const { imageLookupUrl: _imageLookupUrl, ...row } = product;
-      return row;
-    });
+    // Send a fixed set of database columns for every row. This excludes
+    // internal fields (imageLookupUrl) and prevents PostgREST PGRST102.
+    const rowsToSave = normalizeSupabaseImportRows(cleaned as any[]);
     const saved = await supabaseRequest("products?on_conflict=product_url", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=representation" },

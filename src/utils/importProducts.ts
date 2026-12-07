@@ -1,5 +1,9 @@
 export type SupabaseProductRow = {
   product_url: string;
+  name?: string | null;
+  price?: number | null;
+  source?: string | null;
+  updated_at?: string | null;
   image_url?: string | null;
   affiliate_url?: string | null;
   original_price?: number | null;
@@ -47,4 +51,27 @@ export function dedupeImportedProducts<T extends SupabaseProductRow>(items: T[])
 
   const products = [...byUrl.values()];
   return { products, duplicatesRemoved: items.length - products.length };
+}
+
+
+/**
+ * PostgREST requires every object in a bulk insert/upsert array to have the
+ * exact same set of keys. Build a strict database payload (and exclude local
+ * helper fields such as imageLookupUrl) so optional CSV/Gemini values never
+ * produce PGRST102. Missing optional values are represented as null.
+ */
+export function normalizeSupabaseImportRows(items: SupabaseProductRow[]): Record<string, unknown>[] {
+  return items.map((item) => ({
+    name: item.name ?? null,
+    price: item.price ?? null,
+    original_price: item.original_price ?? null,
+    image_url: item.image_url ?? null,
+    product_url: String(item.product_url || '').trim(),
+    affiliate_url: item.affiliate_url ?? null,
+    category: item.category ?? null,
+    product_description: item.product_description ?? null,
+    source: item.source ?? null,
+    updated_at: item.updated_at ?? null,
+    ai_metadata: item.ai_metadata ?? null,
+  }));
 }
