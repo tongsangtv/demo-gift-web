@@ -11,7 +11,7 @@
     "lint": "tsc --noEmit",
     "test:shopee-parser": "node --test tests/shopee-image-parser.test.js",
     "test:price-parser": "node --experimental-strip-types --test tests/price-parser.test.js",
-    "test:gemini-retry": "node --experimental-strip-types --test tests/gemini-retry.test.ts tests/product-metadata.test.ts"
+    "test:gemini-retry": "node --experimental-strip-types --test tests/gemini-retry.test.ts tests/gemini-json.test.ts tests/product-metadata.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
