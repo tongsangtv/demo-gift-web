@@ -102,3 +102,9 @@ unfinished products remain in the catalog and can be resumed later.
 ### Gemini overload handling
 
 The server retries temporary Gemini 503/429/5xx errors with exponential backoff, uses a smaller six-product batch, and preserves already saved AI metadata. The default primary model is `gemini-3.6-flash`; fallback models are `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`. Configure `GEMINI_PRODUCT_MODEL` and/or the comma-separated `GEMINI_PRODUCT_FALLBACK_MODELS` in Render when needed. If all models return 503, the browser automatically waits and retries the batch up to three more times (30, 60, and 120 seconds); if the service remains unavailable, rerun the button later. A 503 is returned by Gemini's service when temporarily overloaded and cannot be corrected by application code alone.
+
+## Troubleshooting Supabase CSV import HTTP 400
+
+The importer now removes duplicate `product_url` rows in each upload batch before the UPSERT. If Supabase still rejects an import, the server response includes the PostgREST error code, message, details, and hint instead of replacing them with a generic HTTP 400 message.
+
+If the response reports a missing column/schema-cache error (`PGRST204`), or a missing `product_url` conflict constraint (`42P10`), run `docs/supabase-import-fix.sql` in Supabase Dashboard → SQL Editor, then retry the import. The SQL only adds missing nullable columns/indexes and refreshes the PostgREST schema cache; it does not delete product rows.

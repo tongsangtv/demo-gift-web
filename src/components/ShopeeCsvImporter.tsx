@@ -188,6 +188,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
       if (!adminToken.trim()) throw new Error('Nhập mã quản trị PRODUCT_IMPORT_TOKEN trước khi tải CSV.');
       let imported = 0;
       let skipped = 0;
+      let duplicatesRemoved = 0;
       let imageFound = 0;
       let imageNotFound = 0;
       let imageSkipped = 0;
@@ -205,6 +206,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         if (!response.ok) throw new Error(result.error || `Không thể lưu lượt ${Math.floor(offset / 20) + 1}.`);
         imported += Number(result.imported || 0);
         skipped += Number(result.skipped || 0);
+        duplicatesRemoved += Number(result.duplicatesRemoved || 0);
         imageFound += Number(result.imageFound || 0);
         imageNotFound += Number(result.imageNotFound || 0);
         imageSkipped += Number(result.imageSkipped || 0);
@@ -222,7 +224,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
       } catch (aiError: any) {
         aiErrorMessage = aiError?.message || 'Gemini chưa tạo được nội dung.';
       }
-      setMessage(`Hoàn tất: ${imported} sản phẩm đã nhập/cập nhật. Gemini tạo nội dung riêng cho ${aiGeneratedFromBackfill} sản phẩm${aiPending ? `; còn ${aiPending} sản phẩm chưa có nội dung AI` : ''}${aiErrorMessage ? `. Lỗi Gemini: ${aiErrorMessage}` : ''}. Ảnh đã có nên bỏ qua: ${imageSkipped}; lượt tìm ảnh mới: ${imageLookupAttempted}; ảnh lấy được: ${imageFound}; chưa lấy được: ${imageNotFound}. Tổng kho: ${total}. Dòng không hợp lệ: ${skipped}.`);
+      setMessage(`Hoàn tất: ${imported} sản phẩm đã nhập/cập nhật. Gemini tạo nội dung riêng cho ${aiGeneratedFromBackfill} sản phẩm${aiPending ? `; còn ${aiPending} sản phẩm chưa có nội dung AI` : ''}${aiErrorMessage ? `. Lỗi Gemini: ${aiErrorMessage}` : ''}. Ảnh đã có nên bỏ qua: ${imageSkipped}; lượt tìm ảnh mới: ${imageLookupAttempted}; ảnh lấy được: ${imageFound}; chưa lấy được: ${imageNotFound}. Tổng kho: ${total}. Dòng không hợp lệ: ${skipped}. Dòng trùng URL đã gộp: ${duplicatesRemoved}.`);
       setError(Boolean(aiErrorMessage || aiPending));
       onImported();
     } catch (err: any) {

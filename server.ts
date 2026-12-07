@@ -8,6 +8,8 @@ import { GiftItem, RelationshipCategory } from "./src/types/gift";
 import { AIProductMetadata, buildShopeeGiftMetadata, normalizeAIProductMetadata } from "./src/utils/productMetadata";
 import { getGeminiHttpStatus, getGeminiRetryDelayMs, isRetryableGeminiError } from "./src/utils/geminiRetry";
 import { cleanJsonOutput, getGeminiFinishReason, GeminiInvalidOutputError } from "./src/utils/geminiJson";
+import { dedupeImportedProducts } from "./src/utils/importProducts";
+import { explainSupabaseImportError, parseSupabaseErrorBody } from "./src/utils/supabaseError";
 
 dotenv.config();
 
@@ -591,10 +593,20 @@ async function supabaseRequest(endpoint: string, init: RequestInit = {}) {
   });
   const body = await response.text();
   if (!response.ok) {
-    console.error("Supabase request failed:", response.status, body);
-    throw new Error(
-      `Supabase trả về lỗi ${response.status}. Hãy kiểm tra bảng products và quyền truy cập API.`,
-    );
+    const parsedError = parseSupabaseErrorBody(body);
+    const method = init.method || "GET";
+    console.error("Supabase request failed:", {
+      status: response.status,
+      method,
+      endpoint,
+      ...parsedError,
+    });
+    const error: any = new Error(explainSupabaseImportError(response.status, parsedError));
+    error.supabaseStatus = response.status;
+    error.supabaseCode = parsedError.code || null;
+    error.supabaseDetails = parsedError.details || null;
+    error.supabaseHint = parsedError.hint || null;
+    throw error;
   }
   return body ? JSON.parse(body) : null;
 }
@@ -1271,7 +1283,7 @@ app.post("/api/imported-products", async (req, res) => {
       .json({ error: "Mỗi lượt xử lý tối đa 20 sản phẩm. Trình nhập CSV sẽ tự chia file thành từng lượt." });
   }
 
-  const cleaned = (await Promise.all(products.map(async (item: any) => {
+  const cleanedRaw = (await Promise.all(products.map(async (item: any) => {
     const title = String(item?.title || "").trim().slice(0, 300);
     const productUrlInput = String(item?.productUrl || "").trim();
     const affiliateUrlInput = String(item?.affiliateUrl || "").trim();
@@ -1307,6 +1319,7 @@ app.post("/api/imported-products", async (req, res) => {
       imageLookupUrl: imageLookupUrl || productUrl,
     };
   }))).filter(Boolean);
+  const { products: cleaned, duplicatesRemoved } = dedupeImportedProducts(cleanedRaw as any[]);
 
   if (cleaned.length === 0) {
     return res
@@ -1405,7 +1418,8 @@ app.post("/api/imported-products", async (req, res) => {
         : Array.isArray(saved)
           ? saved.length
           : 0,
-      skipped: products.length - cleaned.length,
+      skipped: products.length - cleaned.length - duplicatesRemoved,
+      duplicatesRemoved,
       imageFound,
       imageNotFound,
       imageSkipped,
@@ -1414,9 +1428,13 @@ app.post("/api/imported-products", async (req, res) => {
   } catch (error: any) {
     console.error("Could not save imported products to Supabase:", error);
     return res
-      .status(500)
+      .status(error?.supabaseStatus === 400 ? 400 : 500)
       .json({
         error: error?.message || "Không thể lưu sản phẩm vào Supabase.",
+        supabaseStatus: error?.supabaseStatus || null,
+        supabaseCode: error?.supabaseCode || null,
+        supabaseDetails: error?.supabaseDetails || null,
+        supabaseHint: error?.supabaseHint || null,
       });
   }
 });
