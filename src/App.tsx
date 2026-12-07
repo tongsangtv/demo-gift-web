@@ -28,7 +28,7 @@ import { Footer } from './components/Footer';
 import { RotateCcw, Sparkles, Filter, Bookmark, Heart } from 'lucide-react';
 import { rankGiftRecommendations } from './utils/giftRecommendation';
 import { ShopeeCsvImporter } from './components/ShopeeCsvImporter';
-import { buildShopeeGiftMetadata } from './utils/productMetadata';
+import { buildShopeeGiftMetadata, normalizeAIProductMetadata } from './utils/productMetadata';
 
 const INITIAL_FILTER: FilterState = {
   relationship: 'all',
@@ -109,13 +109,15 @@ export default function App() {
         const price = Number(item.price) || 0;
         const productUrl = String(item.productUrl || '');
         const affiliateUrl = String(item.affiliateUrl || '');
+        const fallbackMetadata = buildShopeeGiftMetadata(
+          { title, categoryName: String(item.categoryName || ''), price },
+          productUrl,
+        );
+        const aiMetadata = normalizeAIProductMetadata(item.aiMetadata);
         return {
           id: String(item.id),
           title,
-          ...buildShopeeGiftMetadata(
-            { title, categoryName: String(item.categoryName || ''), price },
-            productUrl,
-          ),
+          ...(aiMetadata || fallbackMetadata),
           subRecipients: [],
           price,
           originalPrice: item.originalPrice ? Number(item.originalPrice) : undefined,
@@ -126,6 +128,7 @@ export default function App() {
           productUrl,
           affiliateUrl,
           source: 'shopee' as const,
+          aiGenerated: Boolean(aiMetadata),
         } as GiftItem;
       });
       setShopeeGifts(mapped); setShopeeCount(mapped.length);
@@ -449,6 +452,8 @@ export default function App() {
           onTogglePersonality={togglePersonality}
           onClearPersonalities={clearPersonalities}
           traitCounts={personalityCounts}
+          aiAnalyzedCount={allGifts.filter((gift) => gift.aiGenerated).length}
+          totalProducts={allGifts.length}
         />
 
         {/* 3. Deep Filters (Occasions, Hobbies, Budget, Search) */}

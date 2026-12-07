@@ -120,6 +120,9 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
                 <p className="mt-3 text-xs sm:text-sm text-stone-600 leading-relaxed">
                   {gift.shortDesc}
                 </p>
+                <p className={`mt-2 text-[10px] font-medium ${gift.aiGenerated ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {gift.aiGenerated ? '✦ Nội dung riêng được Gemini AI tạo cho sản phẩm này' : 'Chưa có nội dung Gemini cho sản phẩm này · đang dùng gợi ý tạm thời'}
+                </p>
               </div>
 
               {/* Action Buttons */}
@@ -217,7 +220,7 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
               <UserCheck className="w-4 h-4 text-stone-600" />
               <span>Phù hợp với đặc điểm tính cách:</span>
             </h3>
-            <p className="text-[11px] text-stone-500">Đây là gợi ý tự động dựa trên tên và danh mục sản phẩm, không phải đánh giá cố định về người nhận.</p>
+            <p className="text-[11px] text-stone-500">{gift.aiGenerated ? 'Gemini phân tích dấu hiệu từ tên và danh mục sản phẩm; đây là gợi ý tham khảo, không phải đánh giá cố định về người nhận.' : 'Sản phẩm này chưa được Gemini phân tích; các gợi ý hiện tại chỉ là phân loại tạm theo tên và danh mục.'}</p>
             {gift.personalities.length > 0 ? (
               <div className="flex flex-wrap gap-2">
                 {gift.personalities.map((traitId) => {

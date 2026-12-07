@@ -14,6 +14,11 @@ CREATE TABLE IF NOT EXISTS public.products (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Stores Gemini-generated, product-specific gift guidance as JSONB.
+-- Safe to run against the existing products table.
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS ai_metadata JSONB;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS product_description TEXT;
+
 -- Add the Affiliate destination separately from the canonical product page.
 -- Safe to run on an existing products table.
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS affiliate_url TEXT;

@@ -21,7 +21,7 @@ Affiliate tracking link:
 - `product_name` and `price` (required) — product title and current VND price. Shopee shorthand values such as `10,0k`, `100k+`, and `1,5tr` are converted to VND (10,000; 100,000; and 1,500,000). For a displayed range, the first/starting price is used. Full values such as `1.500.000đ` remain unchanged.
 - `image_url` (optional) — if supplied, this image is used instead of attempting
   metadata lookup. Leave it blank to let the server try.
-- `original_price` and `category` are optional.
+- `original_price`, `category`, and `description` (or `product_description`) are optional. Providing the Shopee product description helps Gemini write more accurate and distinctive gift guidance.
 
 The image lookup uses three best-effort steps: Shopee's undocumented item-detail
 endpoint, direct public product-page HTML, then (when configured) ZenRows Fetch
@@ -47,13 +47,16 @@ in the `x-import-token` header.
 ### Supabase storage
 
 Run [`docs/supabase-setup.sql`](docs/supabase-setup.sql) in Supabase SQL Editor.
-For an existing `products` table, the script adds `affiliate_url` if it is not
-already present. Then set these Render Environment variables:
+For an existing `products` table, the script adds `affiliate_url`, `ai_metadata`,
+and `product_description` if they are not already present. `ai_metadata` stores Gemini-generated content
+for each individual product. Run the updated SQL script before deploying this
+version. Then set these Render Environment variables:
 
 - `SUPABASE_URL` — Project URL from Supabase.
 - `SUPABASE_SECRET_KEY` — Secret key from Supabase. Server-side only; never put
   it in frontend code or commit it to GitHub.
-- `PRODUCT_IMPORT_TOKEN` — A long random secret used by the CSV import form.
+- `PRODUCT_IMPORT_TOKEN` — A long random secret used by the CSV import form and AI metadata backfill action.
+- `GEMINI_API_KEY` — Gemini API key used server-side to generate unique product descriptions, recipient/personality fit, presentation advice, and shopping checks. Never expose it in frontend code or GitHub.
 - `ZENROWS_API_KEY` — Optional API key from ZenRows; the server uses it only on
   the backend. Keep it in Render Environment Variables, never in frontend code or GitHub.
 - `ZENROWS_PROXY_COUNTRY` — Optional two-letter country preference for Adaptive
@@ -80,3 +83,16 @@ failed and include safe response diagnostics, not the ZenRows API key. If all me
 fail, an existing `image_url` is retained and a new blank image remains blank.
 Adaptive Stealth automatically selects the required scraping configuration. Check
 ZenRows' current credit usage before importing large CSV files.
+
+### Gemini product-specific content
+
+After CSV import, the importer asks the server to process products in small
+batches with Gemini, using each product's name, optional source description,
+category, and price. The JSON result is saved in
+`products.ai_metadata` and then used for the personality/relationship filters
+and the product detail modal. Re-importing does not overwrite existing Gemini
+content. Existing products without AI content can be processed from the importer
+with the button **Dùng Gemini tạo nội dung cho sản phẩm chưa được phân tích**.
+The action processes a small batch at a time and requires the admin import token,
+`GEMINI_API_KEY`, and the `ai_metadata` column. If Gemini fails, products remain
+in the catalog and are clearly marked as not yet AI-analyzed.

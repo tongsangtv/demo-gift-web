@@ -1,6 +1,7 @@
 import type {
   GiftItem,
   HobbyCategory,
+  OccasionType,
   PersonalityTrait,
   RelationshipCategory,
 } from '../types/gift';
@@ -9,6 +10,24 @@ export interface ProductMetadataInput {
   title: string;
   categoryName?: string | null;
   price?: number;
+}
+
+export interface AIProductMetadata {
+  version: 1;
+  provider: 'gemini';
+  category: HobbyCategory;
+  categoryName: string;
+  relationships: Exclude<RelationshipCategory, 'all'>[];
+  relationshipFit: Partial<Record<Exclude<RelationshipCategory, 'all'>, string>>;
+  personalities: PersonalityTrait[];
+  personalityFitAdvice: Partial<Record<PersonalityTrait, string>>;
+  occasions: OccasionType[];
+  shortDesc: string;
+  whyItFits: string;
+  presentationTip: string;
+  shoppingAdvice: string;
+  tags: string[];
+  generatedAt: string;
 }
 
 const CATEGORY_LABELS: Record<HobbyCategory, string> = {
@@ -258,5 +277,99 @@ export function buildShopeeGiftMetadata(
     presentationTip: presentationAdvice(title, category),
     shoppingAdvice: shoppingAdvice(title, category, productUrl),
     tags,
+  };
+}
+
+
+const VALID_AI_CATEGORIES: HobbyCategory[] = [
+  'fashion', 'art_diy', 'experience', 'wellness', 'tech', 'gourmet', 'books_chill', 'sports', 'other',
+];
+const VALID_AI_RELATIONSHIPS: Exclude<RelationshipCategory, 'all'>[] = [
+  'lover', 'bestfriend', 'family', 'coworker',
+];
+const VALID_AI_PERSONALITIES: PersonalityTrait[] = [
+  'extrovert', 'introvert', 'creative', 'practical', 'adventurous', 'homebody',
+];
+const VALID_AI_OCCASIONS: OccasionType[] = [
+  'anniversary_love', 'wedding_anniversary', 'birthday', 'valentine', 'christmas_newyear',
+  'graduation_job', 'friendship_day', 'parents_day', 'just_because',
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function cleanAIText(value: unknown, maxLength = 1200): string {
+  return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+}
+
+/** Validate JSONB returned by the server before it replaces local fallback metadata. */
+export function normalizeAIProductMetadata(value: unknown): AIProductMetadata | null {
+  if (!isRecord(value) || value.provider !== 'gemini' || value.version !== 1) return null;
+  const category = VALID_AI_CATEGORIES.includes(value.category as HobbyCategory)
+    ? value.category as HobbyCategory
+    : null;
+  if (!category) return null;
+
+  const relationshipFitRaw = isRecord(value.relationshipFit) ? value.relationshipFit : {};
+  const relationshipFit: AIProductMetadata['relationshipFit'] = {};
+  VALID_AI_RELATIONSHIPS.forEach((relationship) => {
+    const text = cleanAIText(relationshipFitRaw[relationship]);
+    if (text.length >= 18) relationshipFit[relationship] = text;
+  });
+  const requestedRelationships = Array.isArray(value.relationships)
+    ? value.relationships.filter((item): item is Exclude<RelationshipCategory, 'all'> =>
+        typeof item === 'string' && VALID_AI_RELATIONSHIPS.includes(item as Exclude<RelationshipCategory, 'all'>)
+      )
+    : [];
+  const relationships = VALID_AI_RELATIONSHIPS.filter((relationship) =>
+    requestedRelationships.includes(relationship) && Boolean(relationshipFit[relationship])
+  );
+
+  const personalityFitRaw = isRecord(value.personalityFitAdvice) ? value.personalityFitAdvice : {};
+  const personalityFitAdvice: AIProductMetadata['personalityFitAdvice'] = {};
+  VALID_AI_PERSONALITIES.forEach((personality) => {
+    const text = cleanAIText(personalityFitRaw[personality]);
+    if (text.length >= 18) personalityFitAdvice[personality] = text;
+  });
+  const personalities = Array.isArray(value.personalities)
+    ? [...new Set(value.personalities.filter((item): item is PersonalityTrait =>
+        typeof item === 'string' && VALID_AI_PERSONALITIES.includes(item as PersonalityTrait) && Boolean(personalityFitAdvice[item as PersonalityTrait])
+      ))].slice(0, 3)
+    : [];
+
+  const shortDesc = cleanAIText(value.shortDesc, 500);
+  const whyItFits = cleanAIText(value.whyItFits, 1200);
+  const presentationTip = cleanAIText(value.presentationTip, 1200);
+  const shoppingAdvice = cleanAIText(value.shoppingAdvice, 1200);
+  if (shortDesc.length < 12 || whyItFits.length < 24 || presentationTip.length < 18 || shoppingAdvice.length < 18) {
+    return null;
+  }
+
+  const occasions = Array.isArray(value.occasions)
+    ? [...new Set(value.occasions.filter((item): item is OccasionType =>
+        typeof item === 'string' && VALID_AI_OCCASIONS.includes(item as OccasionType)
+      ))].slice(0, 5)
+    : [];
+  const tags = Array.isArray(value.tags)
+    ? [...new Set(value.tags.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map((item) => item.trim().slice(0, 50)))].slice(0, 10)
+    : [];
+
+  return {
+    version: 1,
+    provider: 'gemini',
+    category,
+    categoryName: CATEGORY_LABELS[category],
+    relationships,
+    relationshipFit,
+    personalities,
+    personalityFitAdvice,
+    occasions: occasions.length ? occasions : ['birthday', 'just_because'],
+    shortDesc,
+    whyItFits,
+    presentationTip,
+    shoppingAdvice,
+    tags,
+    generatedAt: cleanAIText(value.generatedAt, 50) || new Date().toISOString(),
   };
 }

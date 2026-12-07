@@ -70,6 +70,8 @@ export interface GiftItem {
   affiliateUrl?: string;
   originalPrice?: number;
   source?: 'shopee' | 'catalog';
+  /** True when product-specific content was generated and saved by Gemini. */
+  aiGenerated?: boolean;
 }
 
 export interface GiftCollection {

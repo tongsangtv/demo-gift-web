@@ -4,6 +4,7 @@ import {
   buildShopeeGiftMetadata,
   inferGiftCategory,
   inferGiftPersonalities,
+  normalizeAIProductMetadata,
 } from '../src/utils/productMetadata.ts';
 
 test('classifies products using title clues before a broad imported category', () => {
@@ -38,4 +39,38 @@ test('generates product-specific detail text and distinct relationship guidance'
   assert.notEqual(candle.shoppingAdvice, boardGame.shoppingAdvice);
   assert.notEqual(candle.relationshipFit.lover, candle.relationshipFit.family);
   assert.ok(candle.personalities.includes('homebody'));
+});
+
+
+test('accepts well-formed Gemini metadata and keeps only supported personality labels', () => {
+  const metadata = normalizeAIProductMetadata({
+    version: 1,
+    provider: 'gemini',
+    category: 'tech',
+    categoryName: 'Công nghệ & Tiện ích',
+    relationships: ['lover', 'coworker'],
+    relationshipFit: {
+      lover: 'Món đồ này có thể gắn với sở thích công nghệ chung của hai người.',
+      coworker: 'Có thể phù hợp làm quà nhỏ cho đồng nghiệp thường sử dụng phụ kiện công nghệ.',
+    },
+    personalities: ['practical', 'made_up'],
+    personalityFitAdvice: {
+      practical: 'Tính hữu dụng của món đồ phù hợp với người ưu tiên công cụ hỗ trợ công việc hằng ngày.',
+    },
+    occasions: ['birthday', 'invalid'],
+    shortDesc: 'Một phụ kiện công nghệ nhỏ gọn với công dụng cần được đối chiếu trên trang bán hàng.',
+    whyItFits: 'Sản phẩm này phù hợp hơn với người đang có nhu cầu cụ thể về nhóm phụ kiện công nghệ này.',
+    presentationTip: 'Có thể đặt sản phẩm cùng một tấm thiệp nêu rõ tình huống sử dụng mà bạn nghĩ người nhận đang cần.',
+    shoppingAdvice: 'Đối chiếu phiên bản, khả năng tương thích và thông tin phụ kiện thực tế trước khi đặt mua.',
+    tags: ['phụ kiện công nghệ'],
+  });
+
+  assert.ok(metadata);
+  assert.deepEqual(metadata?.personalities, ['practical']);
+  assert.deepEqual(metadata?.relationships, ['lover', 'coworker']);
+  assert.deepEqual(metadata?.occasions, ['birthday']);
+});
+
+test('rejects incomplete Gemini metadata instead of showing generic empty sections', () => {
+  assert.equal(normalizeAIProductMetadata({ version: 1, provider: 'gemini', category: 'other' }), null);
 });

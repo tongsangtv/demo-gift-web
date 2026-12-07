@@ -8,6 +8,8 @@ interface PersonalityFilterProps {
   onTogglePersonality: (trait: PersonalityTrait) => void;
   onClearPersonalities: () => void;
   traitCounts: Partial<Record<PersonalityTrait, number>>;
+  aiAnalyzedCount: number;
+  totalProducts: number;
 }
 
 export const PersonalityFilter: React.FC<PersonalityFilterProps> = ({
@@ -15,6 +17,8 @@ export const PersonalityFilter: React.FC<PersonalityFilterProps> = ({
   onTogglePersonality,
   onClearPersonalities,
   traitCounts,
+  aiAnalyzedCount,
+  totalProducts,
 }) => {
   // Aggregate recommended types from selected personalities
   const activeTraitObjects = PERSONALITY_TRAITS.filter((p) =>
@@ -41,7 +45,7 @@ export const PersonalityFilter: React.FC<PersonalityFilterProps> = ({
         )}
       </div>
 
-      <p className="text-[11px] text-stone-500 mb-3">Nhãn tính cách được hệ thống ước tính từ tên và danh mục sản phẩm; số lượng bên dưới cho biết kho hiện có bao nhiêu món phù hợp.</p>
+      <p className="text-[11px] text-stone-500 mb-3">Gemini đã phân tích riêng {aiAnalyzedCount}/{totalProducts} sản phẩm. Các nhãn và số lượng được lấy từ kết quả phân tích từng món; sản phẩm chưa phân tích AI vẫn dùng phân loại tạm thời.</p>
 
       {/* Trait selector buttons */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
