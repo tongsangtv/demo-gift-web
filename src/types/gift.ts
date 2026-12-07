@@ -40,7 +40,8 @@ export type HobbyCategory =
   | 'tech'         // Công nghệ & Tiện ích
   | 'gourmet'      // Ẩm thực & Cà phê
   | 'books_chill'  // Sách & Boardgame
-  | 'sports';      // Thể thao & Hoạt động
+  | 'sports'       // Thể thao & Hoạt động
+  | 'other';        // Quà tặng khác
 
 export interface GiftItem {
   id: string;

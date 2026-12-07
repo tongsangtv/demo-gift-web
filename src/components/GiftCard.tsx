@@ -142,21 +142,23 @@ export const GiftCard: React.FC<GiftCardProps> = ({
             </div>
           )}
 
-          {/* Personality tags */}
-          <div className="mt-3 flex flex-wrap gap-1 items-center">
-            <span className="text-[11px] text-stone-400 mr-1">Hợp tính cách:</span>
-            {gift.personalities.map((traitId) => {
-              const trait = PERSONALITY_TRAITS.find((p) => p.id === traitId);
-              return (
-                <span
-                  key={traitId}
-                  className="text-[11px] font-medium text-stone-600 bg-stone-100 px-2 py-0.5 rounded-sm"
-                >
-                  {trait?.label || traitId}
-                </span>
-              );
-            })}
-          </div>
+          {/* Personality tags: shown only when the product has enough classification clues. */}
+          {gift.personalities.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1 items-center">
+              <span className="text-[11px] text-stone-400 mr-1">Gợi ý tính cách:</span>
+              {gift.personalities.map((traitId) => {
+                const trait = PERSONALITY_TRAITS.find((p) => p.id === traitId);
+                return (
+                  <span
+                    key={traitId}
+                    className="text-[11px] font-medium text-stone-600 bg-stone-100 px-2 py-0.5 rounded-sm"
+                  >
+                    {trait?.label || traitId}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Action Buttons */}

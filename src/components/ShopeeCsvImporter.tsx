@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { parseShopeePrice } from '../utils/priceParser';
+import { inferGiftCategoryName } from '../utils/productMetadata';
 import { Download, FileSpreadsheet, Upload, CheckCircle2, AlertCircle } from 'lucide-react';
 
 type ImportedProduct = {
@@ -61,19 +62,6 @@ function getValue(row: string[], indexes: Record<string, number>, key: string) {
 }
 
 
-function inferCategory(raw: string): string {
-  const value = raw.toLowerCase();
-  if (/hoa|nến|nen|trang sức|vòng|nhẫn|mỹ phẩm|my pham|thời trang/.test(value)) return 'Thời trang & Trang sức';
-  if (/sách|sach|boardgame|tranh|handmade|thủ công|thu cong|đồ diy/.test(value)) return 'Nghệ thuật & Handmade';
-  if (/du lịch|du lich|vé|ve|workshop|trải nghiệm|hen hò|hẹn hò/.test(value)) return 'Trải nghiệm & Hẹn hò';
-  if (/chăm sóc|cham soc|skincare|spa|massage|wellness/.test(value)) return 'Chăm sóc bản thân & Thư giãn';
-  if (/tai nghe|loa|điện tử|dien tu|công nghệ|cong nghe|đèn ngủ|den ngu/.test(value)) return 'Công nghệ & Tiện ích';
-  if (/trà|tra |cà phê|ca phe|bánh|banh|đồ ăn|do an|snack/.test(value)) return 'Ẩm thực & Cà phê';
-  if (/sách|sach|truyện|truyen|game/.test(value)) return 'Sách & Boardgame';
-  if (/thể thao|the thao|gym|yoga/.test(value)) return 'Thể thao & Hoạt động';
-  return raw || 'Quà tặng khác';
-}
-
 function makeTemplate() {
   const csv = [
     'product_name,price,original_price,product_url,affiliate_url,image_url,category',
@@ -121,7 +109,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
           image: getValue(row, indexes, 'image'),
           productUrl,
           affiliateUrl,
-          categoryName: inferCategory(rawCategory || title),
+          categoryName: inferGiftCategoryName(title, rawCategory),
           shortDesc: 'Sản phẩm được nhập từ danh sách Shopee Affiliate.',
         };
       }).filter((item) => item.title && Number.isFinite(item.price) && item.price >= 0 && (/^https?:\/\//i.test(item.productUrl) || /^https?:\/\//i.test(item.affiliateUrl)));

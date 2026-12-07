@@ -5,6 +5,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
 import { GiftItem, RelationshipCategory } from "./src/types/gift";
+import { buildShopeeGiftMetadata } from "./src/utils/productMetadata";
 
 dotenv.config();
 
@@ -123,42 +124,26 @@ async function getAffordableGifts(budget: number): Promise<GiftItem[]> {
   const rows = await supabaseRequest(
     `products?select=id,name,price,original_price,image_url,product_url,affiliate_url,category,source&price=lte.${encodeURIComponent(String(budget))}&order=price.asc`,
   );
-  const categoryMap: Record<string, GiftItem['category']> = {
-    'Thời trang & Trang sức': 'fashion',
-    'Nghệ thuật & Handmade': 'art_diy',
-    'Trải nghiệm & Hẹn hò': 'experience',
-    'Chăm sóc bản thân & Thư giãn': 'wellness',
-    'Công nghệ & Tiện ích': 'tech',
-    'Ẩm thực & Cà phê': 'gourmet',
-    'Sách & Boardgame': 'books_chill',
-    'Thể thao & Hoạt động': 'sports',
-  };
-  const allRelationships: RelationshipCategory[] = ['all', 'lover', 'bestfriend', 'family', 'coworker'];
   const gifts: GiftItem[] = (Array.isArray(rows) ? rows : []).map((row: any) => {
-    const categoryName = String(row.category || 'Quà tặng khác');
+    const title = String(row.name || 'Sản phẩm Shopee');
+    const productUrl = String(row.product_url || '');
+    const price = Number(row.price) || 0;
     return {
       id: String(row.id),
-      title: String(row.name || ''),
-      relationships: allRelationships,
-      relationshipFit: {},
-      personalities: ['practical'],
+      title,
+      ...buildShopeeGiftMetadata(
+        { title, categoryName: String(row.category || ''), price },
+        productUrl,
+      ),
       subRecipients: [],
-      category: categoryMap[categoryName] || 'art_diy',
-      categoryName,
-      occasions: ['birthday', 'just_because'],
-      price: Number(row.price) || 0,
+      price,
       originalPrice: row.original_price == null ? undefined : Number(row.original_price),
       image: String(row.image_url || ''),
       badge: 'Shopee',
       rating: 0,
       reviewsCount: 0,
-      shortDesc: 'Sản phẩm được nhập từ danh sách Shopee Affiliate.',
-      whyItFits: `Sản phẩm trong kho Shopee có giá phù hợp với ngân sách.`,
-      presentationTip: 'Chuẩn bị hộp quà và thiệp viết tay phù hợp với người nhận.',
-      shoppingAdvice: 'Kiểm tra giá, phí vận chuyển, đánh giá và chính sách của người bán trên Shopee trước khi đặt hàng.',
-      tags: ['shopee', 'quà tặng'],
-      productUrl: String(row.product_url || ''),
-      affiliateUrl: String(row.affiliate_url || row.product_url || ''),
+      productUrl,
+      affiliateUrl: String(row.affiliate_url || productUrl),
       source: 'shopee',
     } as GiftItem;
   });

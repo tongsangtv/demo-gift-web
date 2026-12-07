@@ -11,7 +11,8 @@ import {
   ShoppingBag,
   Share2,
   Check,
-  UserCheck
+  UserCheck,
+  ArrowUpRight,
 } from 'lucide-react';
 
 interface GiftDetailModalProps {
@@ -216,26 +217,33 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
               <UserCheck className="w-4 h-4 text-stone-600" />
               <span>Phù hợp với đặc điểm tính cách:</span>
             </h3>
-            <div className="flex flex-wrap gap-2">
-              {gift.personalities.map((traitId) => {
-                const trait = PERSONALITY_TRAITS.find((p) => p.id === traitId);
-                const advice = gift.personalityFitAdvice?.[traitId];
+            <p className="text-[11px] text-stone-500">Đây là gợi ý tự động dựa trên tên và danh mục sản phẩm, không phải đánh giá cố định về người nhận.</p>
+            {gift.personalities.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {gift.personalities.map((traitId) => {
+                  const trait = PERSONALITY_TRAITS.find((p) => p.id === traitId);
+                  const advice = gift.personalityFitAdvice?.[traitId];
 
-                return (
-                  <div
-                    key={traitId}
-                    className="p-3 bg-white rounded-lg border border-stone-200/80 flex-1 min-w-[200px]"
-                  >
-                    <span className="text-xs font-bold text-stone-900 block mb-1">
-                      {trait?.label}: <span className="font-normal text-stone-500 text-[11px]">{trait?.tagline}</span>
-                    </span>
-                    <p className="text-xs text-stone-600 leading-relaxed">
-                      {advice || trait?.description}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
+                  return (
+                    <div
+                      key={traitId}
+                      className="p-3 bg-white rounded-lg border border-stone-200/80 flex-1 min-w-[200px]"
+                    >
+                      <span className="text-xs font-bold text-stone-900 block mb-1">
+                        {trait?.label}: <span className="font-normal text-stone-500 text-[11px]">{trait?.tagline}</span>
+                      </span>
+                      <p className="text-xs text-stone-600 leading-relaxed">
+                        {advice || trait?.description}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="rounded-lg border border-stone-200 bg-white p-3 text-xs text-stone-600">
+                Chưa đủ thông tin từ tên sản phẩm để gợi ý tính cách phù hợp. Hãy xem công dụng và mô tả trên trang Shopee trước khi lựa chọn.
+              </p>
+            )}
           </div>
 
           {/* Psychological Reasoning: Why it fits */}
@@ -261,14 +269,27 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
           </div>
 
           {/* Where to buy in Vietnam */}
-          <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl space-y-1.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-stone-800 flex items-center gap-1.5">
-              <ShoppingBag className="w-4 h-4 text-stone-600" />
-              <span>Gợi ý chuẩn bị & Điểm mua uy tín tại Việt Nam</span>
-            </h3>
-            <p className="text-xs sm:text-sm text-stone-700 leading-relaxed">
-              {gift.shoppingAdvice}
-            </p>
+          <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl space-y-3">
+            <div className="space-y-1.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-stone-800 flex items-center gap-1.5">
+                <ShoppingBag className="w-4 h-4 text-stone-600" />
+                <span>Kiểm tra trước khi mua sản phẩm này</span>
+              </h3>
+              <p className="text-xs sm:text-sm text-stone-700 leading-relaxed">
+                {gift.shoppingAdvice}
+              </p>
+            </div>
+            {(gift.affiliateUrl || gift.productUrl) && (
+              <a
+                href={gift.affiliateUrl || gift.productUrl}
+                target="_blank"
+                rel="noopener noreferrer sponsored"
+                className="inline-flex items-center gap-2 rounded-lg bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-700 transition-colors"
+              >
+                Xem đúng sản phẩm trên Shopee
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            )}
           </div>
         </div>
       </div>

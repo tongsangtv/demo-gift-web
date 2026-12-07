@@ -1,18 +1,20 @@
 import React from 'react';
 import { PERSONALITY_TRAITS } from '../data/gifts';
 import { PersonalityTrait } from '../types/gift';
-import { Check, X, UserCheck, HelpCircle } from 'lucide-react';
+import { Check, X, UserCheck } from 'lucide-react';
 
 interface PersonalityFilterProps {
   selectedPersonalities: PersonalityTrait[];
   onTogglePersonality: (trait: PersonalityTrait) => void;
   onClearPersonalities: () => void;
+  traitCounts: Partial<Record<PersonalityTrait, number>>;
 }
 
 export const PersonalityFilter: React.FC<PersonalityFilterProps> = ({
   selectedPersonalities,
   onTogglePersonality,
   onClearPersonalities,
+  traitCounts,
 }) => {
   // Aggregate recommended types from selected personalities
   const activeTraitObjects = PERSONALITY_TRAITS.filter((p) =>
@@ -38,6 +40,8 @@ export const PersonalityFilter: React.FC<PersonalityFilterProps> = ({
           </button>
         )}
       </div>
+
+      <p className="text-[11px] text-stone-500 mb-3">Nhãn tính cách được hệ thống ước tính từ tên và danh mục sản phẩm; số lượng bên dưới cho biết kho hiện có bao nhiêu món phù hợp.</p>
 
       {/* Trait selector buttons */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
@@ -70,6 +74,9 @@ export const PersonalityFilter: React.FC<PersonalityFilterProps> = ({
               >
                 {trait.tagline}
               </p>
+              <span className={`mt-1 block text-[10px] ${isSelected ? 'text-stone-300' : 'text-stone-400'}`}>
+                {traitCounts[trait.id] ?? 0} sản phẩm
+              </span>
             </button>
           );
         })}

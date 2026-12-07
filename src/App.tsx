@@ -28,6 +28,7 @@ import { Footer } from './components/Footer';
 import { RotateCcw, Sparkles, Filter, Bookmark, Heart } from 'lucide-react';
 import { rankGiftRecommendations } from './utils/giftRecommendation';
 import { ShopeeCsvImporter } from './components/ShopeeCsvImporter';
+import { buildShopeeGiftMetadata } from './utils/productMetadata';
 
 const INITIAL_FILTER: FilterState = {
   relationship: 'all',
@@ -104,24 +105,27 @@ export default function App() {
       if (!response.ok) throw new Error('Không thể tải sản phẩm đã nhập');
       const data = await response.json();
       const mapped: GiftItem[] = (Array.isArray(data.products) ? data.products : []).map((item: any) => {
-        const categoryText = String(item.categoryName || '');
-        const categoryMap: Record<string, any> = {
-          'Thời trang & Trang sức': 'fashion', 'Nghệ thuật & Handmade': 'art_diy',
-          'Trải nghiệm & Hẹn hò': 'experience', 'Chăm sóc bản thân & Thư giãn': 'wellness',
-          'Công nghệ & Tiện ích': 'tech', 'Ẩm thực & Cà phê': 'gourmet',
-          'Sách & Boardgame': 'books_chill', 'Thể thao & Hoạt động': 'sports',
-        };
+        const title = String(item.title || 'Sản phẩm Shopee');
+        const price = Number(item.price) || 0;
+        const productUrl = String(item.productUrl || '');
+        const affiliateUrl = String(item.affiliateUrl || '');
         return {
-          id: String(item.id), title: String(item.title), relationships: ['all', 'lover', 'bestfriend', 'family', 'coworker'],
-          relationshipFit: {}, personalities: ['practical'], subRecipients: [],
-          category: categoryMap[categoryText] || 'art_diy', categoryName: categoryText || 'Quà tặng khác',
-          occasions: ['birthday', 'just_because'], price: Number(item.price) || 0, originalPrice: item.originalPrice ? Number(item.originalPrice) : undefined,
-          image: String(item.image || ''), badge: 'Shopee', rating: 0, reviewsCount: 0,
-          shortDesc: String(item.shortDesc || 'Sản phẩm được nhập từ danh sách Shopee Affiliate.'),
-          whyItFits: 'Một lựa chọn quà tặng được nhập từ danh sách sản phẩm Shopee Affiliate.',
-          presentationTip: 'Kiểm tra thông tin sản phẩm và đóng gói trước khi tặng.',
-          shoppingAdvice: 'Kiểm tra giá, phí vận chuyển, đánh giá và chính sách của người bán trên Shopee trước khi đặt hàng.',
-          tags: ['shopee', 'quà tặng'], productUrl: String(item.productUrl || ''), affiliateUrl: String(item.affiliateUrl || ''), source: 'shopee' as const,
+          id: String(item.id),
+          title,
+          ...buildShopeeGiftMetadata(
+            { title, categoryName: String(item.categoryName || ''), price },
+            productUrl,
+          ),
+          subRecipients: [],
+          price,
+          originalPrice: item.originalPrice ? Number(item.originalPrice) : undefined,
+          image: String(item.image || ''),
+          badge: 'Shopee',
+          rating: 0,
+          reviewsCount: 0,
+          productUrl,
+          affiliateUrl,
+          source: 'shopee' as const,
         } as GiftItem;
       });
       setShopeeGifts(mapped); setShopeeCount(mapped.length);
@@ -131,6 +135,15 @@ export default function App() {
   useEffect(() => { loadShopeeProducts(); }, []);
 
   const allGifts = useMemo(() => shopeeGifts, [shopeeGifts]);
+
+  const personalityCounts = useMemo(() => {
+    return Object.fromEntries(
+      PERSONALITY_TRAITS.map((trait) => [
+        trait.id,
+        allGifts.filter((gift) => gift.personalities.includes(trait.id)).length,
+      ]),
+    ) as Record<PersonalityTrait, number>;
+  }, [allGifts]);
 
   // Filters state
   const [filter, setFilter] = useState<FilterState>(INITIAL_FILTER);
@@ -435,6 +448,7 @@ export default function App() {
           selectedPersonalities={filter.personalities}
           onTogglePersonality={togglePersonality}
           onClearPersonalities={clearPersonalities}
+          traitCounts={personalityCounts}
         />
 
         {/* 3. Deep Filters (Occasions, Hobbies, Budget, Search) */}

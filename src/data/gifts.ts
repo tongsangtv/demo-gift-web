@@ -109,6 +109,7 @@ export const CATEGORIES: CategoryOption[] = [
   { id: 'gourmet', label: 'Ẩm thực & Cà phê', description: 'Set pha cafe pour-over, hộp trà hoa cao cấp, rượu vang & ly pha lê' },
   { id: 'books_chill', label: 'Sách & Boardgame', description: 'Sách hay về tình cảm, boardgame kết nối hiểu nhau, cờ gỗ' },
   { id: 'sports', label: 'Thể thao & Hoạt động', description: 'Bình giữ nhiệt cao cấp, phụ kiện chạy bộ, thảm yoga đôi' },
+  { id: 'other', label: 'Quà tặng khác', description: 'Sản phẩm chưa đủ thông tin để xếp vào nhóm cụ thể' },
 ];
 
 export interface OccasionOption {
