@@ -91,7 +91,12 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         headers: { 'x-import-token': token },
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Gemini không thể tạo nội dung sản phẩm.');
+      if (!response.ok) {
+        if (response.status === 503 || result.retryable) {
+          throw new Error(result.error || 'Gemini đang tạm quá tải. Các sản phẩm đã xử lý vẫn được lưu; hãy đợi 30–60 giây rồi bấm chạy lại để tiếp tục.');
+        }
+        throw new Error(result.error || 'Gemini không thể tạo nội dung sản phẩm.');
+      }
       generated += Number(result.generated || 0);
       remaining = Number(result.remaining || 0);
       setMessage(`${progressLabel}: đã tạo ${generated} sản phẩm; còn ${remaining} sản phẩm cần xử lý…`);
@@ -228,7 +233,7 @@ export const ShopeeCsvImporter: React.FC<{ onImported: () => void }> = ({ onImpo
         {busy ? 'Đang xử lý…' : 'Dùng Gemini tạo nội dung cho sản phẩm chưa được phân tích'}
       </button>
       {message && <div className={`flex items-start gap-2 text-sm ${error ? 'text-rose-700' : 'text-emerald-700'}`}>{error ? <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" /> : <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />}<span>{message}</span></div>}
-      <p className="text-[11px] text-stone-400">Nhập mã quản trị PRODUCT_IMPORT_TOKEN trước khi tải CSV hoặc chạy Gemini. Cần cấu hình GEMINI_API_KEY trên Render và chạy thêm lệnh SQL tạo cột ai_metadata (hướng dẫn trong docs/supabase-setup.sql). Gemini sẽ tạo mô tả, lý do phù hợp, mẹo tặng, lưu ý mua hàng, tính cách và mối quan hệ riêng cho từng sản phẩm. Cột CSV bắt buộc: product_name, price và product_url/affiliate_url; image_url, original_price, category và description/product_description là tùy chọn. Mô tả nguồn giúp Gemini phân tích chính xác hơn.</p>
+      <p className="text-[11px] text-stone-400">Nhập mã quản trị PRODUCT_IMPORT_TOKEN trước khi tải CSV hoặc chạy Gemini. Cần cấu hình GEMINI_API_KEY trên Render và chạy thêm lệnh SQL tạo cột ai_metadata (hướng dẫn trong docs/supabase-setup.sql). Gemini sẽ tạo mô tả, lý do phù hợp, mẹo tặng, lưu ý mua hàng, tính cách và mối quan hệ riêng cho từng sản phẩm. Nếu Gemini trả về 503 do quá tải, hãy đợi 30–60 giây rồi chạy lại; dữ liệu đã xử lý không bị mất. Cột CSV bắt buộc: product_name, price và product_url/affiliate_url; image_url, original_price, category và description/product_description là tùy chọn. Mô tả nguồn giúp Gemini phân tích chính xác hơn.</p>
     </section>
   );
 };

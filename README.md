@@ -93,6 +93,12 @@ category, and price. The JSON result is saved in
 and the product detail modal. Re-importing does not overwrite existing Gemini
 content. Existing products without AI content can be processed from the importer
 with the button **Dùng Gemini tạo nội dung cho sản phẩm chưa được phân tích**.
-The action processes a small batch at a time and requires the admin import token,
-`GEMINI_API_KEY`, and the `ai_metadata` column. If Gemini fails, products remain
-in the catalog and are clearly marked as not yet AI-analyzed.
+The action processes six products per request and requires the admin import token,
+`GEMINI_API_KEY`, and the `ai_metadata` column. Products are only marked as analyzed
+after their metadata has been saved successfully. If Gemini remains unavailable,
+unfinished products remain in the catalog and can be resumed later.
+
+
+### Gemini overload handling
+
+The server retries temporary Gemini 503/429/5xx errors with exponential backoff, uses a smaller six-product batch, and preserves already saved AI metadata. When the service remains unavailable, wait about 30–60 seconds and click the backfill button again to continue. `GEMINI_PRODUCT_MODEL` can override the default primary model (`gemini-3.8-flash`); the server fallback is `gemini-3.5-flash-lite`.

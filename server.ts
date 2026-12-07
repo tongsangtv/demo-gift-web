@@ -6,6 +6,7 @@ import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
 import { GiftItem, RelationshipCategory } from "./src/types/gift";
 import { AIProductMetadata, buildShopeeGiftMetadata, normalizeAIProductMetadata } from "./src/utils/productMetadata";
+import { getGeminiHttpStatus, getGeminiRetryDelayMs, isRetryableGeminiError } from "./src/utils/geminiRetry";
 
 dotenv.config();
 
@@ -103,49 +104,64 @@ ${JSON.stringify(products.map((item) => ({
 Occasions hợp lệ: anniversary_love, wedding_anniversary, birthday, valentine, christmas_newyear, graduation_job, friendship_day, parents_day, just_because.
 Mỗi sản phẩm phải có đủ các trường văn bản shortDesc, whyItFits, presentationTip, shoppingAdvice. relationshipFit và personalityFitAdvice chỉ cần các khóa đã chọn.`;
 
-  const modelsToTry = ["gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"];
+  // GEMINI_PRODUCT_MODEL can override the primary model without changing code.
+  // These model IDs are currently listed as stable Gemini Developer API models.
+  const primaryModel = process.env.GEMINI_PRODUCT_MODEL?.trim() || "gemini-3.8-flash";
+  const modelsToTry = [...new Set([primaryModel, "gemini-3.5-flash-lite"])];
   let lastError: unknown = null;
+
   for (const modelName of modelsToTry) {
-    try {
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          maxOutputTokens: 9000,
-        },
-      });
-      if (!response.text) throw new Error(`Gemini ${modelName} không trả về nội dung.`);
-      const parsed = cleanJsonOutput(response.text);
-      const output = Array.isArray(parsed?.products) ? parsed.products : [];
-      const inputIds = new Set(products.map((item) => item.id));
-      const result = new Map<string, AIProductMetadata>();
-      const contentFingerprints = new Set<string>();
-      for (const item of output) {
-        const id = String(item?.productId ?? "");
-        if (!inputIds.has(id) || result.has(id)) continue;
-        const metadata = normalizeAIProductMetadata({
-          ...item,
-          version: 1,
-          provider: "gemini",
-          generatedAt: new Date().toISOString(),
+    // Retry transient overload/rate-limit/network failures with exponential backoff.
+    // Do not retry malformed requests, invalid keys, or permission errors.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            maxOutputTokens: 4800,
+          },
         });
-        if (metadata) {
-          const fingerprint = `${metadata.shortDesc.toLocaleLowerCase("vi").replace(/\s+/g, " ")}|${metadata.whyItFits.toLocaleLowerCase("vi").replace(/\s+/g, " ")}`;
-          // Reject exact copy/paste output shared by two different products.
-          if (contentFingerprints.has(fingerprint)) continue;
-          contentFingerprints.add(fingerprint);
-          result.set(id, metadata);
+        if (!response.text) throw new Error(`Gemini ${modelName} không trả về nội dung.`);
+        const parsed = cleanJsonOutput(response.text);
+        const output = Array.isArray(parsed?.products) ? parsed.products : [];
+        const inputIds = new Set(products.map((item) => item.id));
+        const result = new Map<string, AIProductMetadata>();
+        const contentFingerprints = new Set<string>();
+        for (const item of output) {
+          const id = String(item?.productId ?? "");
+          if (!inputIds.has(id) || result.has(id)) continue;
+          const metadata = normalizeAIProductMetadata({
+            ...item,
+            version: 1,
+            provider: "gemini",
+            generatedAt: new Date().toISOString(),
+          });
+          if (metadata) {
+            const fingerprint = `${metadata.shortDesc.toLocaleLowerCase("vi").replace(/\s+/g, " ")}|${metadata.whyItFits.toLocaleLowerCase("vi").replace(/\s+/g, " ")}`;
+            // Reject exact copy/paste output shared by two different products.
+            if (contentFingerprints.has(fingerprint)) continue;
+            contentFingerprints.add(fingerprint);
+            result.set(id, metadata);
+          }
         }
+        if (!result.size) throw new Error(`Gemini ${modelName} trả về JSON nhưng không có metadata hợp lệ.`);
+        return result;
+      } catch (error: any) {
+        lastError = error;
+        const retryable = isRetryableGeminiError(error);
+        const status = getGeminiHttpStatus(error);
+        console.warn(`Gemini product metadata failed with ${modelName} (attempt ${attempt + 1}/3, status ${status ?? "unknown"}): ${error?.message || error}`);
+
+        if (!retryable || attempt === 2) break;
+        const delayMs = getGeminiRetryDelayMs(attempt);
+        console.info(`Gemini ${modelName} is temporarily unavailable; retrying in ${delayMs}ms.`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
-      if (!result.size) throw new Error(`Gemini ${modelName} trả về JSON nhưng không có metadata hợp lệ.`);
-      return result;
-    } catch (error: any) {
-      lastError = error;
-      console.warn(`Gemini product metadata failed with ${modelName}: ${error?.message || error}`);
     }
   }
-  throw new Error(lastError instanceof Error ? lastError.message : "Gemini không tạo được nội dung sản phẩm.");
+  throw lastError instanceof Error ? lastError : new Error("Gemini không tạo được nội dung sản phẩm.");
 }
 
 // Fallback generator for Heartfelt Cards incorporating occasion AND gift details
@@ -1161,7 +1177,7 @@ app.post("/api/gemini/enrich-missing-products", async (req, res) => {
 
   try {
     const rows = await supabaseRequest(
-      "products?select=id,name,price,category,product_description&ai_metadata=is.null&order=created_at.asc&limit=12",
+      "products?select=id,name,price,category,product_description&ai_metadata=is.null&order=created_at.asc&limit=6",
     );
     if (!Array.isArray(rows) || rows.length === 0) {
       return res.json({ generated: 0, processed: 0, remaining: 0, done: true });
@@ -1188,7 +1204,24 @@ app.post("/api/gemini/enrich-missing-products", async (req, res) => {
     const remaining = await countProductsWithoutAIMetadata();
     return res.json({ generated: saved, processed: rows.length, remaining, done: remaining === 0 });
   } catch (error: any) {
+    const status = getGeminiHttpStatus(error);
     console.error("Gemini metadata backfill failed:", error);
+
+    if (isRetryableGeminiError(error)) {
+      // No products are marked as processed on a failed Gemini request.
+      // Already-saved metadata from earlier batches remains untouched.
+      let remaining: number | null = null;
+      try { remaining = await countProductsWithoutAIMetadata(); } catch { /* keep response useful if count is temporarily unavailable */ }
+      res.setHeader("Retry-After", "30");
+      return res.status(503).json({
+        code: "GEMINI_TEMPORARILY_UNAVAILABLE",
+        retryable: true,
+        retryAfterSeconds: 30,
+        remaining,
+        error: `Gemini đang tạm quá tải hoặc chưa thể xử lý yêu cầu (HTTP ${status || 503}). Sản phẩm đã lưu trước đó vẫn được giữ nguyên. Hãy đợi khoảng 30–60 giây rồi chạy lại để tiếp tục phần còn thiếu.`,
+      });
+    }
+
     return res.status(502).json({ error: error?.message || "Gemini chưa thể tạo nội dung cho sản phẩm." });
   }
 });
