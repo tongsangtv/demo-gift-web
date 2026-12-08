@@ -74,3 +74,34 @@ test('accepts well-formed Gemini metadata and keeps only supported personality l
 test('rejects incomplete Gemini metadata instead of showing generic empty sections', () => {
   assert.equal(normalizeAIProductMetadata({ version: 1, provider: 'gemini', category: 'other' }), null);
 });
+
+
+test('removes leaked Gemini localization tokens from product relationship text', () => {
+  const leakedToken = 'preferred.family.text.placeholder_avoided_if_missing_b';
+  const metadata = normalizeAIProductMetadata({
+    version: 1,
+    provider: 'gemini',
+    category: 'fashion',
+    categoryName: 'Thời trang & Trang sức',
+    relationships: ['family'],
+    relationshipFit: {
+      family: `Phù hợp để tặng trong dịp kỷ niệm. Cần kiểm tra kích thước và mùi hương trên Shopee.${leakedToken}`,
+    },
+    personalities: ['practical'],
+    personalityFitAdvice: {
+      practical: 'Sản phẩm có thể hữu ích khi người nhận ưu tiên sự tiện dụng trong sinh hoạt.',
+    },
+    occasions: ['birthday'],
+    shortDesc: `Một món quà thời trang để sử dụng hằng ngày. ${leakedToken}`,
+    whyItFits: `Có thể phù hợp với người nhận nếu đúng sở thích. ${leakedToken}`,
+    presentationTip: 'Chọn hộp gọn và thiệp có lời nhắn riêng.',
+    shoppingAdvice: 'Kiểm tra kích cỡ, màu sắc và thông tin người bán.',
+    tags: ['thời trang'],
+  });
+
+  assert.ok(metadata);
+  assert.ok(!metadata?.relationshipFit.family?.includes(leakedToken));
+  assert.ok(!metadata?.shortDesc.includes(leakedToken));
+  assert.ok(!metadata?.whyItFits.includes(leakedToken));
+  assert.match(metadata?.relationshipFit.family || '', /Shopee\.$/);
+});

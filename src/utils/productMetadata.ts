@@ -300,7 +300,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function cleanAIText(value: unknown, maxLength = 1200): string {
-  return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+  if (typeof value !== 'string') return '';
+
+  // Gemini can occasionally leak an internal localization token into otherwise
+  // valid Vietnamese copy. Remove the token before metadata is saved or rendered.
+  // Keep the preceding word (for example, "Shopee.") intact.
+  return value
+    .replace(/\bpreferred\.family\.text\.placeholder_avoided_if_missing_[a-z0-9_-]+\b/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .trim()
+    .slice(0, maxLength);
 }
 
 /** Validate JSONB returned by the server before it replaces local fallback metadata. */
