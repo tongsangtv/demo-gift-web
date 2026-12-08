@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GiftItem, RelationshipCategory } from '../types/gift';
 import { formatVND, RELATIONSHIPS, PERSONALITY_TRAITS } from '../data/gifts';
+import { sanitizeAIProductText } from '../utils/productMetadata';
 import {
   X,
   Heart,
@@ -41,11 +42,16 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
 
   if (!isOpen || !gift) return null;
 
+  const safeShortDesc = sanitizeAIProductText(gift.shortDesc, 500);
+  const safeWhyItFits = sanitizeAIProductText(gift.whyItFits);
+  const safePresentationTip = sanitizeAIProductText(gift.presentationTip);
+  const safeShoppingAdvice = sanitizeAIProductText(gift.shoppingAdvice);
+
   const handleCopy = () => {
     const text = `🎁 Gợi ý quà: ${gift.title}\n💰 Giá ước tính: ${formatVND(
       gift.price
-    )}\n✨ Lý do tâm lý: ${gift.whyItFits}\n💡 Mẹo tặng: ${gift.presentationTip}\n📍 Điểm mua: ${
-      gift.shoppingAdvice
+    )}\n✨ Lý do tâm lý: ${safeWhyItFits}\n💡 Mẹo tặng: ${safePresentationTip}\n📍 Điểm mua: ${
+      safeShoppingAdvice
     }`;
     navigator.clipboard.writeText(text);
     setCopiedIdea(true);
@@ -118,7 +124,7 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
                   <span className="text-xs text-stone-500">giá ước tính tại thị trường VN</span>
                 </div>
                 <p className="mt-3 text-xs sm:text-sm text-stone-600 leading-relaxed">
-                  {gift.shortDesc}
+                  {safeShortDesc}
                 </p>
                 <p className={`mt-2 text-[10px] font-medium ${gift.aiGenerated ? 'text-emerald-700' : 'text-amber-700'}`}>
                   {gift.aiGenerated ? '✦ Nội dung riêng được Gemini AI tạo cho sản phẩm này' : 'Chưa có nội dung Gemini cho sản phẩm này · đang dùng gợi ý tạm thời'}
@@ -198,7 +204,7 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {gift.relationships.map((relKey) => {
                 const relMeta = RELATIONSHIPS.find((r) => r.id === relKey);
-                const fitText = gift.relationshipFit[relKey];
+                const fitText = sanitizeAIProductText(gift.relationshipFit[relKey]);
 
                 return (
                   <div key={relKey} className="p-3 bg-white rounded-lg border border-stone-200/80">
@@ -236,7 +242,7 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
                         {trait?.label}: <span className="font-normal text-stone-500 text-[11px]">{trait?.tagline}</span>
                       </span>
                       <p className="text-xs text-stone-600 leading-relaxed">
-                        {advice || trait?.description}
+                        {sanitizeAIProductText(advice || trait?.description)}
                       </p>
                     </div>
                   );
@@ -256,7 +262,7 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
               <span>Tại sao món quà này ý nghĩa? (Góc nhìn tâm lý)</span>
             </h3>
             <p className="text-xs sm:text-sm text-stone-700 leading-relaxed">
-              {gift.whyItFits}
+              {safeWhyItFits}
             </p>
           </div>
 
@@ -267,7 +273,7 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
               <span>Nghệ thuật & Mẹo tạo bất ngờ khi tặng</span>
             </h3>
             <p className="text-xs sm:text-sm text-stone-700 leading-relaxed">
-              {gift.presentationTip}
+              {safePresentationTip}
             </p>
           </div>
 
@@ -279,7 +285,7 @@ export const GiftDetailModal: React.FC<GiftDetailModalProps> = ({
                 <span>Kiểm tra trước khi mua sản phẩm này</span>
               </h3>
               <p className="text-xs sm:text-sm text-stone-700 leading-relaxed">
-                {gift.shoppingAdvice}
+                {safeShoppingAdvice}
               </p>
             </div>
             {(gift.affiliateUrl || gift.productUrl) && (

@@ -299,18 +299,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function cleanAIText(value: unknown, maxLength = 1200): string {
+/**
+ * Remove internal localization keys accidentally emitted by Gemini.
+ * This is intentionally safe to call at both data-normalization and render time
+ * so stale JSONB values from older deployments cannot leak into the UI.
+ */
+export function sanitizeAIProductText(value: unknown, maxLength = 1200): string {
   if (typeof value !== 'string') return '';
 
-  // Gemini can occasionally leak an internal localization token into otherwise
-  // valid Vietnamese copy. Remove the token before metadata is saved or rendered.
-  // Keep the preceding word (for example, "Shopee.") intact.
   return value
-    .replace(/\bpreferred\.family\.text\.placeholder_avoided_if_missing_[a-z0-9_-]+\b/gi, '')
+    // Some old records contain "Shopee." immediately before the leaked key.
+    // Consume that prefix too; it is part of the malformed token, not user copy.
+    .replace(/\s+(?:(?:trên|tại)\s+)?(?:shopee\.)?preferred\.family\.text\.placeholder_avoided_if_missing_[a-z0-9_-]+\b/gi, ' ')
+    // Handle variants where Gemini emits the localization namespace with a suffix.
+    .replace(/\s+(?:(?:trên|tại)\s+)?[a-z][a-z0-9_-]*\.family\.text\.placeholder_avoided_if_missing_[a-z0-9_-]+\b/gi, ' ')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/([,;:])\s*$/g, '')
+    .replace(/\s{2,}/g, ' ')
     .trim()
     .slice(0, maxLength);
+}
+
+function cleanAIText(value: unknown, maxLength = 1200): string {
+  return sanitizeAIProductText(value, maxLength);
 }
 
 /** Validate JSONB returned by the server before it replaces local fallback metadata. */
@@ -362,7 +374,10 @@ export function normalizeAIProductMetadata(value: unknown): AIProductMetadata | 
       ))].slice(0, 5)
     : [];
   const tags = Array.isArray(value.tags)
-    ? [...new Set(value.tags.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map((item) => item.trim().slice(0, 50)))].slice(0, 10)
+    ? [...new Set(value.tags
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => cleanAIText(item, 50))
+        .filter((item) => item.length > 0))].slice(0, 10)
     : [];
 
   return {

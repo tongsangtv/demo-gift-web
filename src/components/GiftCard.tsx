@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GiftItem, RelationshipCategory } from '../types/gift';
 import { formatVND, PERSONALITY_TRAITS } from '../data/gifts';
+import { sanitizeAIProductText } from '../utils/productMetadata';
 import { Heart, Plus, BookmarkCheck, ArrowUpRight, Sparkles } from 'lucide-react';
 
 interface GiftCardProps {
@@ -32,7 +33,8 @@ export const GiftCard: React.FC<GiftCardProps> = ({
       ? currentRelationship
       : gift.relationships[0];
 
-  const relFitDescription = gift.relationshipFit[activeRelKey];
+  const relFitDescription = sanitizeAIProductText(gift.relationshipFit[activeRelKey]);
+  const shortDescription = sanitizeAIProductText(gift.shortDesc, 500);
 
   return (
     <article className="group flex flex-col bg-white rounded-2xl border border-stone-200 hover:border-stone-300 shadow-2xs hover:shadow-md transition-all duration-200 overflow-hidden">
@@ -131,7 +133,7 @@ export const GiftCard: React.FC<GiftCardProps> = ({
 
           {/* Short description */}
           <p className="mt-2 text-xs text-stone-600 line-clamp-2 leading-relaxed">
-            {gift.shortDesc}
+            {shortDescription}
           </p>
 
           {/* Relationship Fit Highlight */}

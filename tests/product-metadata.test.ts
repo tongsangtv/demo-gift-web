@@ -103,5 +103,29 @@ test('removes leaked Gemini localization tokens from product relationship text',
   assert.ok(!metadata?.relationshipFit.family?.includes(leakedToken));
   assert.ok(!metadata?.shortDesc.includes(leakedToken));
   assert.ok(!metadata?.whyItFits.includes(leakedToken));
-  assert.match(metadata?.relationshipFit.family || '', /Shopee\.$/);
+  assert.doesNotMatch(metadata?.relationshipFit.family || '', /Shopee\.|preferred\.family\.text/i);
+  assert.doesNotMatch(metadata?.shortDesc || '', /preferred\.family\.text/i);
+});
+
+test('removes the complete Shopee-prefixed localization token shown in the product card', () => {
+  const metadata = normalizeAIProductMetadata({
+    version: 1,
+    provider: 'gemini',
+    category: 'fashion',
+    relationships: ['lover'],
+    relationshipFit: {
+      lover: 'Phù hợp trong dịp kỷ niệm. Cần kiểm tra thông tin trước khi mua trên Shopee.preferred.family.text.placeholder_avoided_if_missing_b',
+    },
+    personalities: [],
+    personalityFitAdvice: {},
+    occasions: ['birthday'],
+    shortDesc: 'Sản phẩm phù hợp làm quà trong dịp kỷ niệm.',
+    whyItFits: 'Có thể cân nhắc nếu phù hợp sở thích người nhận.',
+    presentationTip: 'Gói quà gọn gàng và kèm thiệp viết tay.',
+    shoppingAdvice: 'Đối chiếu mô tả và biến thể trên trang bán hàng.',
+    tags: [],
+  });
+
+  assert.ok(metadata);
+  assert.equal(metadata?.relationshipFit.lover, 'Phù hợp trong dịp kỷ niệm. Cần kiểm tra thông tin trước khi mua');
 });
